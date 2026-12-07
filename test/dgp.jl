@@ -417,6 +417,199 @@ end
     end
 end
 
+@testset "GDCP atom role and dimension validation" begin
+    @variables X[1:2, 1:2] v[1:2] v3[1:3] p3[1:3] q3[1:3] p4[1:4] A3[1:3, 1:3] A4[1:4, 1:4] s
+    @variables U::Matrix{Real} w::Vector{Real} t::Real
+    M = SymmetricPositiveDefinite(2)
+    L2 = Lorentz(2)
+    B2 = [2.0 0.5; 0.5 1.0]
+    B3 = Matrix(1.0I, 3, 3)
+    c21 = reshape([1.0, 2.0], 2, 1)
+    C23 = [1.0 0.0 1.0; 0.0 1.0 1.0]
+    uv = unwrap(v)
+    uX = unwrap(X)
+    uU = unwrap(U)
+    uw = unwrap(w)
+    ut = unwrap(t)
+    up3 = unwrap(p3)
+    term = SymbolicAnalysis.SymbolicUtils.term
+
+    bad_cases = [
+        (tr(v), M),
+        (term(sum, uv), M),
+        (term(diag, uv), M),
+        (eigmax(v), M),
+        (logdet(v), M),
+        (SymbolicAnalysis.eigsummax(v, 1), M),
+        (term(SymbolicAnalysis.eigsummax, uX, uv), M),
+        (term(SymbolicAnalysis.schatten_norm, uv, 2), M),
+        (term(SymbolicAnalysis.schatten_norm, uX, uv), M),
+        (term(SymbolicAnalysis.sum_log_eigmax, uv, 1), M),
+        (term(SymbolicAnalysis.sum_log_eigmax, exp, uv, 1), M),
+        (term(SymbolicAnalysis.sum_log_eigmax, uX, uv), M),
+        (term(SymbolicAnalysis.scalar_mat, uv, 2), M),
+        (term(SymbolicAnalysis.scalar_mat, uX, uv), M),
+        (SymbolicAnalysis.sdivergence(X, rand(2, 3)), M),
+        (SymbolicAnalysis.sdivergence(X, B3), M),
+        (SymbolicAnalysis.sdivergence(X, v), M),
+        (SymbolicAnalysis.sdivergence(v, X), M),
+        (SymbolicAnalysis.conjugation(X, randn(3, 3)), M),
+        (SymbolicAnalysis.conjugation(X, rand(3, 2)), M),
+        (SymbolicAnalysis.conjugation(X, rand(3, 1)), M),
+        (SymbolicAnalysis.conjugation(v, B2), M),
+        (SymbolicAnalysis.hadamard_product(X, randn(3, 3)), M),
+        (SymbolicAnalysis.hadamard_product(v, B2), M),
+        (SymbolicAnalysis.affine_map(SymbolicAnalysis.conjugation, X, B3, B2), M),
+        (SymbolicAnalysis.affine_map(SymbolicAnalysis.conjugation, X, B2, B3), M),
+        (SymbolicAnalysis.affine_map(SymbolicAnalysis.conjugation, X, B2, c21), M),
+        (SymbolicAnalysis.affine_map(SymbolicAnalysis.conjugation, X, ones(1, 1), rand(3, 1)), M),
+        (SymbolicAnalysis.affine_map(tr, X, B2), M),
+        (SymbolicAnalysis.affine_map(diag, X, B2), M),
+        (SymbolicAnalysis.affine_map(tr, X, B3), M),
+        (SymbolicAnalysis.affine_map(diag, X, B3), M),
+        (SymbolicAnalysis.affine_map(SymbolicAnalysis.hadamard_product, X, B3, B2), M),
+        (SymbolicAnalysis.affine_map(SymbolicAnalysis.hadamard_product, X, B2, B3), M),
+        (SymbolicAnalysis.affine_map(tr, v, B2), M),
+        (Manifolds.distance(M, I(3), X), M),
+        (Manifolds.distance(M, I(2), v), M),
+        (Manifolds.distance(L2, [0.0, 0.0, 1.0], p3), M),
+        (SymbolicAnalysis.quad_form(v3, X), M),
+        (SymbolicAnalysis.log_quad_form(v3, X), M),
+        (SymbolicAnalysis.lorentz_log_barrier(p4), L2),
+        (SymbolicAnalysis.lorentz_homogeneous_quadratic(A4, p3), L2),
+        (SymbolicAnalysis.lorentz_homogeneous_diagonal(p4, p3), L2),
+        (SymbolicAnalysis.lorentz_nonhomogeneous_quadratic(A4, p3, 1.0, p3), L2),
+        (SymbolicAnalysis.lorentz_least_squares(randn(4, 3), randn(3), p3), L2),
+        (Manifolds.distance(L2, [0.0, 0.0, 0.0, 1.0], p3), L2),
+        (term(SymbolicAnalysis.eigsummax, uX, uw), M),
+        (term(SymbolicAnalysis.schatten_norm, uX, uw), M),
+        (term(SymbolicAnalysis.scalar_mat, uX, uw), M),
+        (term(SymbolicAnalysis.sum_log_eigmax, uX, uw), M),
+        (term(SymbolicAnalysis.sum_log_eigmax, exp, uX, uw), M),
+        (term(SymbolicAnalysis.hadamard_product, uX, uw), M),
+        (term(SymbolicAnalysis.affine_map, SymbolicAnalysis.hadamard_product, uX, uw, B2), M),
+        (term(SymbolicAnalysis.quad_form, ut, uX), M),
+        (term(SymbolicAnalysis.log_quad_form, ut, uX), M),
+        (term(SymbolicAnalysis.lorentz_homogeneous_quadratic, uw, up3), L2),
+        (SymbolicAnalysis.conjugation(U, B3), M),
+        (SymbolicAnalysis.conjugation(U, rand(3, 2)), M),
+        (SymbolicAnalysis.sdivergence(U, B3), M),
+        (SymbolicAnalysis.hadamard_product(U, B3), M),
+        (SymbolicAnalysis.quad_form(v3, U), M),
+        (SymbolicAnalysis.log_quad_form(v3, U), M),
+        (Manifolds.distance(M, I(3), U), M),
+        (SymbolicAnalysis.lorentz_homogeneous_quadratic(A4, w), L2),
+        (SymbolicAnalysis.lorentz_homogeneous_diagonal(p4, w), L2),
+        (SymbolicAnalysis.lorentz_least_squares(randn(4, 5), randn(4), w), L2),
+        (Manifolds.distance(L2, [0.0, 0.0, 0.0, 1.0], w), L2),
+        (logdet(SymbolicAnalysis.conjugation(X, c21) + B2), M),
+        (tr(SymbolicAnalysis.conjugation(X, c21) + B2), M),
+        (logdet(SymbolicAnalysis.affine_map(SymbolicAnalysis.conjugation, X, ones(1, 1), c21) + B2), M),
+        (logdet(SymbolicAnalysis.conjugation(X, rand(3, 1)) + ones(1, 1)), M),
+        (tr(2.0 * SymbolicAnalysis.conjugation(X, rand(3, 1))), M),
+        (logdet(SymbolicAnalysis.affine_map(SymbolicAnalysis.conjugation, X, ones(1, 1), rand(3, 1)) + ones(1, 1)), M),
+        (term(SymbolicAnalysis.affine_map, SymbolicAnalysis.conjugation, uX, ones(1, 1), [ones(2, 1), ones(3, 1)]; type = Matrix{Real}), M),
+        (term(SymbolicAnalysis.affine_map, SymbolicAnalysis.conjugation, uX, ones(1, 1), [ones(2, 1), ones(2, 2)]; type = Matrix{Real}), M),
+    ]
+    for (ex, m) in bad_cases
+        r = analyze(ex, m)
+        @test r.gcurvature == SymbolicAnalysis.GUnknownCurvature
+        @test r.sign == SymbolicAnalysis.AnySign
+    end
+
+    B1 = ones(1, 1)
+    I2 = Matrix(1.0I, 2, 2)
+    @test logdet(SymbolicAnalysis.conjugation(I2, c21) + B1) == log(6.0)
+
+    valid_controls = [
+        (tr(X), M, SymbolicAnalysis.Positive, SymbolicAnalysis.GConvex, () -> tr(B2)),
+        (term(sum, uX), M, SymbolicAnalysis.Positive, SymbolicAnalysis.GConvex, () -> sum(B2)),
+        (term(diag, uX), M, SymbolicAnalysis.Positive, SymbolicAnalysis.GConvex, () -> diag(B2)),
+        (eigmax(X), M, SymbolicAnalysis.Positive, SymbolicAnalysis.GConvex, () -> eigmax(B2)),
+        (logdet(X), M, SymbolicAnalysis.AnySign, SymbolicAnalysis.GLinear, () -> logdet(B2)),
+        (SymbolicAnalysis.eigsummax(X, 1), M, SymbolicAnalysis.Positive, SymbolicAnalysis.GConvex, () -> SymbolicAnalysis.eigsummax(Symmetric(B2), 1)),
+        (SymbolicAnalysis.schatten_norm(X, 2), M, SymbolicAnalysis.Positive, SymbolicAnalysis.GConvex, () -> SymbolicAnalysis.schatten_norm(B2, 2)),
+        (SymbolicAnalysis.sum_log_eigmax(X, 1), M, SymbolicAnalysis.AnySign, SymbolicAnalysis.GConvex, () -> SymbolicAnalysis.sum_log_eigmax(Symmetric(B2), 1)),
+        (SymbolicAnalysis.sum_log_eigmax(exp, X, 1), M, SymbolicAnalysis.AnySign, SymbolicAnalysis.GConvex, () -> SymbolicAnalysis.sum_log_eigmax(exp, Symmetric(B2), 1)),
+        (SymbolicAnalysis.scalar_mat(X, 2), M, SymbolicAnalysis.Positive, SymbolicAnalysis.GConvex, () -> SymbolicAnalysis.scalar_mat(B2, 2)),
+        (SymbolicAnalysis.sdivergence(X, B2), M, SymbolicAnalysis.Positive, SymbolicAnalysis.GConvex, () -> SymbolicAnalysis.sdivergence(B2, B2)),
+        (SymbolicAnalysis.conjugation(X, B2), M, SymbolicAnalysis.Positive, SymbolicAnalysis.GConvex, () -> SymbolicAnalysis.conjugation(B2, B2)),
+        (SymbolicAnalysis.conjugation(X, c21), M, SymbolicAnalysis.Positive, SymbolicAnalysis.GConvex, () -> SymbolicAnalysis.conjugation(B2, c21)),
+        (SymbolicAnalysis.conjugation(X, C23), M, SymbolicAnalysis.Positive, SymbolicAnalysis.GConvex, () -> SymbolicAnalysis.conjugation(B2, C23)),
+        (tr(SymbolicAnalysis.conjugation(X, c21)), M, SymbolicAnalysis.AnySign, SymbolicAnalysis.GConvex, () -> tr(SymbolicAnalysis.conjugation(B2, c21))),
+        (tr(SymbolicAnalysis.conjugation(X, C23)), M, SymbolicAnalysis.AnySign, SymbolicAnalysis.GConvex, () -> tr(SymbolicAnalysis.conjugation(B2, C23))),
+        (logdet(SymbolicAnalysis.conjugation(X, c21)), M, SymbolicAnalysis.AnySign, SymbolicAnalysis.GConvex, () -> logdet(SymbolicAnalysis.conjugation(B2, c21))),
+        (logdet(SymbolicAnalysis.conjugation(X, c21) + B1), M, SymbolicAnalysis.AnySign, SymbolicAnalysis.GConvex, () -> logdet(SymbolicAnalysis.conjugation(I2, c21) + B1)),
+        (logdet(SymbolicAnalysis.conjugation(X, C23) + B3), M, SymbolicAnalysis.AnySign, SymbolicAnalysis.GConvex, () -> logdet(SymbolicAnalysis.conjugation(I2, C23) + B3)),
+        (tr(SymbolicAnalysis.conjugation(X, c21) + B1), M, SymbolicAnalysis.AnySign, SymbolicAnalysis.GConvex, () -> tr(SymbolicAnalysis.conjugation(B2, c21) + B1)),
+        (tr(SymbolicAnalysis.conjugation(X, C23) + B3), M, SymbolicAnalysis.AnySign, SymbolicAnalysis.GConvex, () -> tr(SymbolicAnalysis.conjugation(B2, C23) + B3)),
+        (tr(2.0 * SymbolicAnalysis.conjugation(X, c21)), M, SymbolicAnalysis.AnySign, SymbolicAnalysis.GConvex, () -> tr(2.0 * SymbolicAnalysis.conjugation(B2, c21))),
+        (tr(2.0 * SymbolicAnalysis.conjugation(X, C23)), M, SymbolicAnalysis.AnySign, SymbolicAnalysis.GConvex, () -> tr(2.0 * SymbolicAnalysis.conjugation(B2, C23))),
+        (SymbolicAnalysis.hadamard_product(X, B2), M, SymbolicAnalysis.Positive, SymbolicAnalysis.GConvex, () -> SymbolicAnalysis.hadamard_product(B2, B2)),
+        (SymbolicAnalysis.affine_map(SymbolicAnalysis.conjugation, X, B2, B2), M, SymbolicAnalysis.Positive, SymbolicAnalysis.GConvex, () -> SymbolicAnalysis.affine_map(SymbolicAnalysis.conjugation, B2, B2, B2)),
+        (SymbolicAnalysis.affine_map(SymbolicAnalysis.conjugation, X, B1, c21), M, SymbolicAnalysis.Positive, SymbolicAnalysis.GConvex, () -> SymbolicAnalysis.affine_map(SymbolicAnalysis.conjugation, B2, B1, c21)),
+        (logdet(SymbolicAnalysis.affine_map(SymbolicAnalysis.conjugation, X, B1, c21) + B1), M, SymbolicAnalysis.AnySign, SymbolicAnalysis.GConvex, () -> logdet(SymbolicAnalysis.affine_map(SymbolicAnalysis.conjugation, I2, B1, c21) + B1)),
+        (logdet(SymbolicAnalysis.affine_map(SymbolicAnalysis.conjugation, X, B3, C23) + B3), M, SymbolicAnalysis.AnySign, SymbolicAnalysis.GConvex, () -> logdet(SymbolicAnalysis.affine_map(SymbolicAnalysis.conjugation, I2, B3, C23) + B3)),
+        (tr(SymbolicAnalysis.affine_map(SymbolicAnalysis.conjugation, X, B1, c21) + B1), M, SymbolicAnalysis.AnySign, SymbolicAnalysis.GConvex, () -> tr(SymbolicAnalysis.affine_map(SymbolicAnalysis.conjugation, B2, B1, c21) + B1)),
+        (tr(SymbolicAnalysis.affine_map(SymbolicAnalysis.conjugation, X, B3, C23) + B3), M, SymbolicAnalysis.AnySign, SymbolicAnalysis.GConvex, () -> tr(SymbolicAnalysis.affine_map(SymbolicAnalysis.conjugation, B2, B3, C23) + B3)),
+        (term(SymbolicAnalysis.affine_map, SymbolicAnalysis.conjugation, uX, B1, [ones(2, 1), 2 * ones(2, 1)]; type = Matrix{Real}), M, SymbolicAnalysis.Positive, SymbolicAnalysis.GConvex, () -> SymbolicAnalysis.affine_map(SymbolicAnalysis.conjugation, B2, B1, [ones(2, 1), 2 * ones(2, 1)])),
+        (SymbolicAnalysis.affine_map(SymbolicAnalysis.hadamard_product, X, B2, B2), M, SymbolicAnalysis.Positive, SymbolicAnalysis.GConvex, () -> SymbolicAnalysis.affine_map(SymbolicAnalysis.hadamard_product, B2, B2, B2)),
+        (Manifolds.distance(M, I(2), X), M, SymbolicAnalysis.Positive, SymbolicAnalysis.GConvex, () -> Manifolds.distance(M, Matrix(1.0I, 2, 2), B2)),
+        (term(Manifolds.distance, M, uX, B2), M, SymbolicAnalysis.Positive, SymbolicAnalysis.GConvex, () -> Manifolds.distance(M, B2, B2)),
+        (SymbolicAnalysis.quad_form(v, X), M, SymbolicAnalysis.AnySign, SymbolicAnalysis.GConvex, () -> SymbolicAnalysis.quad_form([1.0, 2.0], B2)),
+        (SymbolicAnalysis.log_quad_form(v, X), M, SymbolicAnalysis.AnySign, SymbolicAnalysis.GConvex, () -> SymbolicAnalysis.log_quad_form([1.0, 2.0], B2)),
+        (SymbolicAnalysis.quad_form(w, X), M, SymbolicAnalysis.AnySign, SymbolicAnalysis.GConvex, () -> SymbolicAnalysis.quad_form([1.0, 2.0], B2)),
+        (SymbolicAnalysis.log_quad_form(w, X), M, SymbolicAnalysis.AnySign, SymbolicAnalysis.GConvex, () -> SymbolicAnalysis.log_quad_form([1.0, 2.0], B2)),
+        (SymbolicAnalysis.conjugation(U, B2), M, SymbolicAnalysis.Positive, SymbolicAnalysis.GConvex, () -> SymbolicAnalysis.conjugation(B2, B2)),
+        (SymbolicAnalysis.conjugation(U, c21), M, SymbolicAnalysis.Positive, SymbolicAnalysis.GConvex, () -> SymbolicAnalysis.conjugation(B2, c21)),
+        (SymbolicAnalysis.sdivergence(U, B2), M, SymbolicAnalysis.Positive, SymbolicAnalysis.GConvex, () -> SymbolicAnalysis.sdivergence(B2, B2)),
+        (SymbolicAnalysis.log_quad_form(v, U), M, SymbolicAnalysis.AnySign, SymbolicAnalysis.GConvex, () -> SymbolicAnalysis.log_quad_form([1.0, 2.0], B2)),
+        (SymbolicAnalysis.lorentz_log_barrier(p3), L2, SymbolicAnalysis.AnySign, SymbolicAnalysis.GConvex, () -> SymbolicAnalysis.lorentz_log_barrier([0.0, 0.0, 2.0])),
+        (SymbolicAnalysis.lorentz_homogeneous_quadratic(A3, p3), L2, SymbolicAnalysis.AnySign, SymbolicAnalysis.GConvex, () -> SymbolicAnalysis.lorentz_homogeneous_quadratic(B3, [0.0, 0.0, 1.0])),
+        (SymbolicAnalysis.lorentz_homogeneous_quadratic(A3, w), L2, SymbolicAnalysis.AnySign, SymbolicAnalysis.GConvex, () -> SymbolicAnalysis.lorentz_homogeneous_quadratic(B3, [0.0, 0.0, 1.0])),
+        (SymbolicAnalysis.lorentz_homogeneous_diagonal([2.0, 2.0, 1.0], p3), L2, SymbolicAnalysis.AnySign, SymbolicAnalysis.GConvex, () -> SymbolicAnalysis.lorentz_homogeneous_diagonal([2.0, 2.0, 1.0], [0.0, 0.0, 1.0])),
+        (SymbolicAnalysis.lorentz_homogeneous_quadratic(U, p3), L2, SymbolicAnalysis.AnySign, SymbolicAnalysis.GConvex, () -> SymbolicAnalysis.lorentz_homogeneous_quadratic(B3, [0.0, 0.0, 1.0])),
+        (SymbolicAnalysis.lorentz_homogeneous_diagonal([2.0, 2.0, 1.0], w), L2, SymbolicAnalysis.AnySign, SymbolicAnalysis.GConvex, () -> SymbolicAnalysis.lorentz_homogeneous_diagonal([2.0, 2.0, 1.0], [0.0, 0.0, 1.0])),
+        (SymbolicAnalysis.lorentz_nonhomogeneous_quadratic(A3, [0.0, 0.0, 1.0], s, p3), L2, SymbolicAnalysis.AnySign, SymbolicAnalysis.GConvex, () -> SymbolicAnalysis.lorentz_nonhomogeneous_quadratic(B3, [0.0, 0.0, 1.0], 1.0, [0.0, 0.0, 1.0])),
+        (SymbolicAnalysis.lorentz_nonhomogeneous_quadratic(A3, [0.0, 0.0, 1.0], t, p3), L2, SymbolicAnalysis.AnySign, SymbolicAnalysis.GConvex, () -> SymbolicAnalysis.lorentz_nonhomogeneous_quadratic(B3, [0.0, 0.0, 1.0], 1.0, [0.0, 0.0, 1.0])),
+        (SymbolicAnalysis.lorentz_least_squares(B3, [0.0, 0.0, -1.0], p3), L2, SymbolicAnalysis.Positive, SymbolicAnalysis.GConvex, () -> SymbolicAnalysis.lorentz_least_squares(B3, [0.0, 0.0, -1.0], [0.0, 0.0, 1.0])),
+        (SymbolicAnalysis.lorentz_least_squares(B3, [0.0, 0.0, -1.0], w), L2, SymbolicAnalysis.Positive, SymbolicAnalysis.GConvex, () -> SymbolicAnalysis.lorentz_least_squares(B3, [0.0, 0.0, -1.0], [0.0, 0.0, 1.0])),
+        (Manifolds.distance(L2, [0.0, 0.0, 1.0], p3), L2, SymbolicAnalysis.Positive, SymbolicAnalysis.GConvex, nothing),
+        (Manifolds.distance(L2, p3, q3), L2, SymbolicAnalysis.Positive, SymbolicAnalysis.GConvex, nothing),
+        (term(Manifolds.distance, L2, up3, [0.0, 0.0, 1.0]), L2, SymbolicAnalysis.Positive, SymbolicAnalysis.GConvex, nothing),
+    ]
+    for (ex, m, expected_sign, expected_gcurv, eval_fn) in valid_controls
+        r = analyze(ex, m)
+        @test r.sign == expected_sign
+        @test r.gcurvature == expected_gcurv
+        if eval_fn !== nothing
+            val = eval_fn()
+            @test all(isfinite, val)
+        end
+    end
+
+    # Argument-only inference is retained when M = nothing.
+    @test SymbolicAnalysis.atom_dims_ok(SymbolicAnalysis.conjugation, (uU, B3))
+    @test !SymbolicAnalysis.atom_dims_ok(SymbolicAnalysis.conjugation, (uU, B3), M)
+
+    z_valid = X
+    z_invalid = SymbolicAnalysis.conjugation(X, rand(3, 2))
+    for _ in 1:10
+        z_valid = SymbolicAnalysis.conjugation(z_valid, B2)
+        z_invalid = SymbolicAnalysis.conjugation(z_invalid, B2)
+    end
+    ex_nested_valid = tr(z_valid)
+    ex_nested_invalid = tr(z_invalid)
+    analyze(ex_nested_valid, M)
+    t_nested = @elapsed r_nested = analyze(ex_nested_valid, M)
+    @test r_nested.gcurvature == SymbolicAnalysis.GConvex
+    @test r_nested.sign == SymbolicAnalysis.Positive
+    @test t_nested < 0.5
+    r_nested_bad = analyze(ex_nested_invalid, M)
+    @test r_nested_bad.gcurvature == SymbolicAnalysis.GUnknownCurvature
+    @test r_nested_bad.sign == SymbolicAnalysis.AnySign
+end
+
 @testset "GDCP conjugation with arbitrary-precision constants" begin
     @variables X2[1:2, 1:2]
     M2 = SymmetricPositiveDefinite(2)
