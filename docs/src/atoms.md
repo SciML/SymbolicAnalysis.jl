@@ -116,13 +116,16 @@ certificate is `UnknownCurvature` / `AnySign`.
 
 `inv(x) = 1/x` is convex-decreasing and positive only on `(0, ∞)`. The atom
 exists for every nonzero `x` and is concave on the negative reals, so the
-certificate requires a known-positive argument (same house rule as `/` and
-`xexpx`). Matrix `inv` is covered under [Matrix atoms](@ref matrix-atoms-pd).
+certificate requires a known-nonnegative scalar argument (same house rule as
+`c/x` and `xexpx`). Where the argument reaches `0`, `1/x` is `+∞`: this is the
+extended-value function cvxpy's `inv_pos` uses, so `inv(sqrt(t))` with
+`t ∈ [0, ∞)` is convex. Broadcast `inv.` and `c ./ x` apply the same law to
+each entry. Matrix `inv` is covered under [Matrix atoms](@ref matrix-atoms-pd).
 
-| Atom   | Condition              | Sign     | Curvature         | Monotonicity |
-|:------ |:---------------------- |:-------- |:----------------- |:------------ |
-| inv(x) | `x` known positive     | Positive | Convex            | Decreasing   |
-| inv(x) | otherwise (scalar)     | AnySign  | UnknownCurvature  | AnyMono      |
+| Atom   | Condition                         | Sign     | Curvature         | Monotonicity |
+|:------ |:--------------------------------- |:-------- |:----------------- |:------------ |
+| inv(x) | `x` known nonnegative, not `0`    | Positive | Convex            | Decreasing   |
+| inv(x) | otherwise (scalar)                | AnySign  | UnknownCurvature  | AnyMono      |
 
 `invprod(x) = 1/∏xᵢ` is convex-decreasing on the positive orthant only; a
 mixed-sign product lands in the concave branch of `1/t`, so the argument must be
@@ -230,14 +233,31 @@ linear map, which may have either sign, so the affine case is `AnyMono`.
 
 ### Special Cases for ^(x, i)
 
-| Condition on i    | Domain                      | Sign     | Curvature | Monotonicity           |
-|:----------------- |:--------------------------- |:-------- |:--------- |:---------------------- |
-| i = 1             | ℝ                           | AnySign  | Affine    | Increasing             |
-| i is even integer | ℝ                           | Positive | Convex    | increasing_if_positive |
-| i is odd integer  | HalfLine()                  | Positive | Convex    | Increasing             |
-| i ≥ 1             | HalfLine()                  | Positive | Convex    | Increasing             |
-| 0 < i < 1         | HalfLine()                  | Positive | Concave   | Increasing             |
-| i < 0             | HalfLine{Float64,:closed}() | Positive | Convex    | Increasing             |
+Odd positive integer powers and all integer negative powers are gated on an
+established-nonnegative / established-positive base (`known_nonnegative` /
+`known_positive`): those functions exist outside the declared domain with the
+wrong curvature. `known_nonnegative` trusts a `Positive` sign only for
+scalar-typed arguments; on matrices `Positive` means Loewner PSD (e.g. `inv(X)`,
+`X'` on the SPD cone), not entrywise ≥ 0, so array bases need an elementwise
+proof: an element domain inside `HalfLine()` (`array_domain(HalfLine(), …)`) or
+an elementwise expression such as `abs.(x)` or `exp.(x)`. Indexing (`x[i]`)
+inherits `Positive` only from such an elementwise proof. Integer exponents outside
+the exact `Int64` range are refused outright: Julia's `^(::Float64, ::Integer)`
+clamps to `Int64`, so a mathematically even `BigInt` / `UInt64` can evaluate as
+an odd Float64 power. Non-integer exponents throw `DomainError` for a negative
+base in Julia, so they keep the log / sqrt convention.
+
+| Condition on i                         | Domain                      | Sign     | Curvature | Monotonicity           |
+|:-------------------------------------- |:--------------------------- |:-------- |:--------- |:---------------------- |
+| i = 1                                  | ℝ                           | AnySign  | Affine    | Increasing             |
+| i = 0                                  | ℝ                           | Positive | Affine    | AnyMono                |
+| i integer, not exact as Int64          | ℝ                           | AnySign  | Unknown   | AnyMono                |
+| i even integer, i > 0                  | ℝ                           | Positive | Convex    | increasing_if_positive |
+| i odd integer, i ≥ 3 (base ⪰ 0)        | HalfLine()                  | Positive | Convex    | Increasing             |
+| i ≥ 1 non-integer                      | HalfLine()                  | Positive | Convex    | Increasing             |
+| 0 < i < 1                              | HalfLine()                  | Positive | Concave   | Increasing             |
+| i integer, i < 0 (base ≻ 0)            | HalfLine{Real,:open}()      | Positive | Convex    | Decreasing             |
+| i < 0 non-integer                      | HalfLine{Float64,:closed}() | Positive | Convex    | Decreasing             |
 
 ## DGCP Atoms (Symmetric Positive Definite)
 

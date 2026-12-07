@@ -398,10 +398,60 @@ hassign(ex) = ex isa Real
 hassign(ex::typeof(Base.broadcast)) = true
 getsign(ex::typeof(Base.broadcast))::Sign = Positive
 
+# An array sign is entrywise (element domains, constants, slices and elementwise
+# maps of entrywise arrays), Loewner (PSD-valued matrix atoms), or `:unknown`;
+# only signs of one known kind combine. `nothing` for scalars; a vector sign is
+# always entrywise.
+function array_sign_kind(x)
+    T = SymbolicUtils.symtype(x)
+    T <: AbstractArray || return nothing
+    T <: AbstractVector && return :entrywise
+    (isconstarg(x) || _has_vardomain(x) || known_nonnegative(x)) && return :entrywise
+    iscall(x) || return :unknown
+    f = operation(x)
+    args = arguments(x)
+    f === SymbolicUtils.array_literal && return :entrywise
+    if f === getindex || f === view
+        return array_sign_kind(first(args)) === :entrywise ? :entrywise : :unknown
+    elseif f === broadcast || f isa SymbolicUtils.Mapper
+        g = f === broadcast ? constval(first(args)) : f.f
+        elems = f === broadcast ? (@view args[2:end]) : args
+        kind = combine_sign_kinds(elems)
+        g === (+) || g === (-) || g === (*) || g === (/) || return (
+            kind === nothing || kind === :entrywise ? :entrywise : :unknown
+        )
+        return kind === nothing ? :entrywise : kind
+    elseif f === (+) || f === (-) || f === (*)
+        return combine_sign_kinds(args)
+    elseif loewner_sign_atom(f)
+        return :loewner
+    end
+    return :unknown
+end
+
+loewner_sign_atom(f) = f === inv || f === adjoint || f === transpose ||
+    f === conjugation || f === scalar_mat || f === affine_map || f === hadamard_product
+
+function combine_sign_kinds(args)
+    kind = nothing
+    for a in args
+        k = array_sign_kind(a)
+        k === nothing && continue
+        k === :unknown && return :unknown
+        if kind === nothing
+            kind = k
+        elseif kind !== k
+            return :unknown
+        end
+    end
+    return kind
+end
+
 function add_sign(args)
     if hassign(args)
         return getsign(args)
     end
+    combine_sign_kinds(args) === :unknown && return AnySign
     # Check signs without allocating intermediate arrays
     has_anysign = false
     all_negative = true
@@ -434,8 +484,14 @@ function add_sign(args)
     end
 end
 
+# A matrix product of PSD factors need not be PSD.
 function mul_sign(args)
-    # Avoid allocating intermediate arrays
+    kind = combine_sign_kinds(args)
+    kind === :unknown && return AnySign
+    if kind === :loewner &&
+            count(a -> SymbolicUtils.symtype(a) <: AbstractArray, args) > 1
+        return AnySign
+    end
     neg_count = 0
     for arg in args
         v = constval(arg)
@@ -462,7 +518,7 @@ end
 # (`abs(eigmax(X))` Convex) and in Lorentz analysis of a vector
 # (`quad_form(p, diag(1,1,-5))` Positive). It also needs every symbolic argument
 # to be a point of `M`: `tr(X .- 5)` is not `Positive` just because `tr` is on
-# the SPD cone.
+# the SPD cone, and `inv`/`adjoint` of a scalar keep their DCP sign.
 function node_sign(ex, M = nothing)
     usegdcp = !isnothing(M)
     if iscall(ex)
@@ -482,6 +538,8 @@ function node_sign(ex, M = nothing)
             return gdcprule(ex)[1].sign
         elseif hasdcprule(ex)
             return dcprule(ex)[1].sign
+        elseif _vardomain_inside(ex, HalfLine())
+            return Positive
         end
     end
     return AnySign
