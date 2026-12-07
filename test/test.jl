@@ -670,6 +670,12 @@ end
 # Euclidean matrix sqrt is likewise PSD-not-entrywise; refuse the elementwise cube.
 @test SymbolicAnalysis.analyze(unwrap(sqrt(Xpsd) .^ 3)).curvature ==
     SymbolicAnalysis.UnknownCurvature
+# Elementwise negative powers need the same entrywise proof.
+for ex in (inv(Xpsd) .^ (-1), Xpsd' .^ (-1), Xpsd' .^ (-2), sqrt(Xpsd) .^ (-1))
+    r = SymbolicAnalysis.analyze(unwrap(ex), Mpsd_cube)
+    @test r.curvature == SymbolicAnalysis.UnknownCurvature
+    @test r.sign == SymbolicAnalysis.AnySign
+end
 
 # Symbolics folds `-c/2` into `(-1//2)*c`, so a coefficient can be a `Rational`.
 @variables c d
