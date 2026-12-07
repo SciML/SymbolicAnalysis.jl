@@ -90,10 +90,54 @@ function array_domain(element_domain, N)
     end
 end
 
+"""
+    symmetric_domain()
+
+`VarDomain` value for a symbolic matrix declared symmetric (`issymmetric`).
+Attach it with `SymbolicUtils.setmetadata(X, SymbolicAnalysis.VarDomain,
+symmetric_domain())` to unlock the `eigmax`/`eigmin` rules, which otherwise
+need a provably symmetric argument; see [`known_symmetric`](@ref).
+
+# Examples
+
+```jldoctest
+julia> using SymbolicAnalysis, Symbolics, SymbolicUtils, LinearAlgebra
+
+julia> @variables X[1:3, 1:3];
+
+julia> Xs = setmetadata(X, SymbolicAnalysis.VarDomain, SymbolicAnalysis.symmetric_domain());
+
+julia> analyze(eigmax(Xs)).curvature
+Convex::Curvature = 0
+```
+"""
 function symmetric_domain()
     return CustomDomain{AbstractArray{<:Any, 2}}(issymmetric)
 end
 
+"""
+    semidefinite_domain()
+
+`VarDomain` value for a symbolic matrix declared positive definite
+(`isposdef`); the same test as [`definite_domain`](@ref). Attach it with
+`SymbolicUtils.setmetadata(X, SymbolicAnalysis.VarDomain,
+semidefinite_domain())` to unlock the matrix atoms restricted to the positive
+definite cone (`logdet`, `trinv`, `matrix_frac`, the matrix `inv`/`log`/`sqrt`);
+see [`known_posdef`](@ref).
+
+# Examples
+
+```jldoctest
+julia> using SymbolicAnalysis, Symbolics, SymbolicUtils, LinearAlgebra
+
+julia> @variables X[1:3, 1:3];
+
+julia> Xd = setmetadata(X, SymbolicAnalysis.VarDomain, SymbolicAnalysis.semidefinite_domain());
+
+julia> analyze(logdet(Xd) - tr(Xd)).curvature
+Concave::Curvature = 1
+```
+"""
 function semidefinite_domain()
     return CustomDomain{AbstractArray{<:Any, 2}}(isposdef) #not semi so needs to change
 end
@@ -102,6 +146,29 @@ function negsemidefinite_domain()
     return CustomDomain{AbstractArray{<:Any, 2}}(isposdef ∘ -) #not semi so needs to change
 end
 
+"""
+    definite_domain()
+
+`VarDomain` value for a symbolic matrix declared positive definite
+(`isposdef`); the same test as [`semidefinite_domain`](@ref). Attach it with
+`SymbolicUtils.setmetadata(X, SymbolicAnalysis.VarDomain,
+definite_domain())` to unlock the matrix atoms restricted to the positive
+definite cone (`logdet`, `trinv`, `matrix_frac`, the matrix `inv`/`log`/`sqrt`);
+see [`known_posdef`](@ref).
+
+# Examples
+
+```jldoctest
+julia> using SymbolicAnalysis, Symbolics, SymbolicUtils, LinearAlgebra
+
+julia> @variables X[1:3, 1:3];
+
+julia> Xd = setmetadata(X, SymbolicAnalysis.VarDomain, SymbolicAnalysis.definite_domain());
+
+julia> analyze(logdet(Xd) - tr(Xd)).curvature
+Concave::Curvature = 1
+```
+"""
 function definite_domain()
     return CustomDomain{AbstractArray{<:Any, 2}}(isposdef)
 end
@@ -115,7 +182,7 @@ function function_domain()
 end
 
 function increasing_if_positive(x)
-    sign = getsign(x)
+    sign = entrywise_sign(x)
     return sign == AnySign ? AnyMono : sign == Positive ? Increasing : Decreasing
 end
 
@@ -224,13 +291,31 @@ _has_vardomain(x) = (x isa Union{Num, Symbolic}) && hasmetadata(x, VarDomain)
 # decide `issubset(::HalfLine, ::ComplexNumbers)` — it answers `false` for some
 # element types and throws a `MethodError` for others — so a real argument domain
 # always matches it. Any other incomparable pair degrades to "no match".
+function element_domain(d::CustomDomain)
+    return hasproperty(d.in, :element_domain) ? element_domain(d.in.element_domain) : nothing
+end
+element_domain(d) = d
+
 function subdomain(argdomain, ruledomain)
     ruledomain === ℂ && return true
+    is_posdef_domain(argdomain) && is_real_array_domain(ruledomain) && return true
+    ae, re = element_domain(argdomain), element_domain(ruledomain)
+    (ae === nothing || re === nothing) && return false
     return try
-        issubset(argdomain, ruledomain)
+        issubset(ae, re)
     catch e
         e isa MethodError ? false : rethrow()
     end
+end
+
+# Both PD domains are the same `isposdef` predicate, so `===` identifies them.
+# DomainSets cannot order `CustomDomain`s; rank is unchecked because `adjoint`
+# and `getindex` declare `array_domain(ℝ, 1)` but take matrices.
+is_posdef_domain(d) = d === definite_domain()
+
+function is_real_array_domain(d)
+    (d === definite_domain() || d === symmetric_domain()) && return true
+    return element_domain(d) === RealLine()
 end
 
 # Selected when no registered domain covers the declared argument domains. A
@@ -542,6 +627,8 @@ function _elementwise_call_sign(@nospecialize(bf), args, start_idx::Int, memo)::
     return AnySign
 end
 
+# A weak (≥0 / ≤0) proof that admits zero-introducing operations such as `tril`.
+# `entrywise_sign` also backs `known_positive`, so it has to stay narrower.
 function _entrywise_sign(x, memo::Union{Nothing, IdDict{Any, Sign}} = nothing)::Sign
     x isa Real && !(x isa Num) && return getsign(x)
     x isa AbstractArray && return getsign(x)
@@ -605,8 +692,7 @@ function _entrywise_sign(x, memo::Union{Nothing, IdDict{Any, Sign}} = nothing)::
     return AnySign
 end
 
-entrywise_sign(x)::Sign = _entrywise_sign(x, nothing)
-is_entrywise_nonnegative(x) = entrywise_sign(x) == Positive
+is_entrywise_nonnegative(x) = _entrywise_sign(x) == Positive
 
 function _scalar_factor_sign(arg)::Sign
     arg isa Real && !(arg isa Num) && return getsign(arg)
@@ -658,7 +744,7 @@ function mul_sign(args)
         else
             s = getsign(first_array_arg)
             if s == AnySign
-                s = entrywise_sign(first_array_arg)
+                s = _entrywise_sign(first_array_arg)
             end
         end
         if s == AnySign
@@ -695,9 +781,6 @@ function broadcast_mul_sign(args)
         s = _entrywise_sign(first_array_arg, nothing)
         if s == AnySign
             s = _loewner_sign(first_array_arg)
-        end
-        if s == AnySign
-            s = getsign(first_array_arg)
         end
         s == AnySign && return AnySign
         s == Negative && (scalar_neg_count += 1)
@@ -743,8 +826,8 @@ function _loewner_sign(x)::Sign
     x isa Real && !(x isa Num) && return AnySign
     if x isa AbstractArray
         if x isa AbstractMatrix{<:Real} && size(x, 1) == size(x, 2) && issymmetric(x)
-            psd_constant(x) && return Positive
-            psd_constant(-x) && return Negative
+            psd_const(x) && return Positive
+            psd_const(-x) && return Negative
         end
         return AnySign
     end
@@ -753,8 +836,8 @@ function _loewner_sign(x)::Sign
     v isa Number && return AnySign
     if v isa AbstractArray
         if v isa AbstractMatrix{<:Real} && size(v, 1) == size(v, 2) && issymmetric(v)
-            psd_constant(v) && return Positive
-            psd_constant(-v) && return Negative
+            psd_const(v) && return Positive
+            psd_const(-v) && return Negative
         end
         return AnySign
     end
@@ -884,12 +967,14 @@ end
 # over a DCP rule, which wins over the `AnySign` default (also overwriting any
 # stale metadata from a previous analysis).
 #
-# A GDCP rule's sign only holds on its manifold — `eigmax` is registered
+# A GDCP rule's sign only holds on its registered manifold — `eigmax` is
 # `Positive` because every eigenvalue of an SPD matrix is — so it is consulted
-# only when manifold analysis was actually requested. Without the gate it leaked
-# into Euclidean analysis, where `eigmax(X)` for an unconstrained symmetric `X`
-# has no sign; that made `abs`'s `increasing_if_positive` resolve to `Increasing`
-# and certified `abs(eigmax(X))` as `Convex`, which is false.
+# only when manifold analysis was actually requested and the rule's manifold
+# type matches `M`. Without that gate an SPD atom would apply in Euclidean analysis
+# (`abs(eigmax(X))` Convex) and in Lorentz analysis of a vector
+# (`quad_form(p, diag(1,1,-5))` Positive). It also needs every symbolic argument
+# to be a point of `M`: `tr(X .- 5)` is not `Positive` just because `tr` is on
+# the SPD cone.
 function node_sign(ex, M = nothing)
     usegdcp = !isnothing(M)
     if iscall(ex)
@@ -901,13 +986,14 @@ function node_sign(ex, M = nothing)
         elseif f === broadcast && !isempty(arguments(ex)) &&
                 constval(arguments(ex)[1]) === (*)
             return broadcast_mul_sign(@view arguments(ex)[2:end])
-        elseif usegdcp && hasgdcprule(f)
+        elseif usegdcp && gdcp_rule_applies(f, M) &&
+                gdcp_args_on_manifold(arguments(ex), M)
             return gdcprule(f, arguments(ex)...)[1].sign
         elseif hasdcprule(f)
             return dcprule(f, arguments(ex)...)[1].sign
         end
     elseif issym(ex)
-        if usegdcp && hasgdcprule(ex)
+        if usegdcp && gdcp_rule_applies(ex, M)
             return gdcprule(ex)[1].sign
         elseif hasdcprule(ex)
             return dcprule(ex)[1].sign
@@ -1024,42 +1110,100 @@ function const_factor_sign(args)
     return getsign(constant_prod)
 end
 
-function mul_curvature(args)
-    # Avoid allocations by not using findall
-    # All but one arg must be constant
+sign_times(a::Sign, b::Sign) = a == AnySign || b == AnySign ? AnySign : a == b ? Positive : Negative
+
+# A congruence `C * M * C'` (or no matrix factor at all) is monotone in the
+# Loewner order of `M`; any other constant matrix factor reads entries of `M`.
+is_congruence(left, right) = left === right === nothing ||
+    left !== nothing && right !== nothing && left == adjoint(right)
+
+# Splits a product into its non-constant factor (with a count of them), the
+# product of its scalar constants, and the constant arrays on either side.
+function split_product(args; elementwise = false)
     non_constant_expr = nothing
     non_constant_count = 0
-    constant_prod = one(Float64)
+    scalar = one(Float64)
+    left = nothing
+    right = nothing
     for arg in args
         if issym(arg) || iscall(arg)
             non_constant_count += 1
             non_constant_expr = arg
-            if non_constant_count > 1
-                @warn "DCP does not support multiple non-constant arguments in multiplication"
-                return UnknownCurvature
+            non_constant_count > 1 && break
+        else
+            c = constval(arg)
+            if c isa Number || elementwise
+                scalar = scalar .* c
+            elseif non_constant_expr === nothing
+                left = left === nothing ? c : left * c
+            else
+                right = right === nothing ? c : right * c
             end
-        else
-            constant_prod *= constval(arg)
         end
     end
+    return non_constant_expr, non_constant_count, scalar, left, right
+end
 
-    if non_constant_expr !== nothing
-        curv = find_curvature(non_constant_expr)
-        # A linear map keeps an affine argument affine whatever the coefficients
-        # are, but it preserves a curvature only when every coefficient shares a
-        # sign: a mixed-sign constant matrix sums convex and concave terms.
-        curv == Affine && return Affine
-        constant_sign = getsign(constant_prod)
-        return if constant_sign == Negative
-            # flip
-            curv == Convex ? Concave : curv == Concave ? Convex : curv
-        elseif constant_sign == Positive
-            curv
-        else
-            UnknownCurvature
-        end
+# `loewner_curved` only detects a Loewner atom somewhere inside `x`; this proves
+# that every non-affine part of `x` is one, combined by sums, scalar multiples,
+# transposes and congruences, so that `x` carries a Loewner-order curvature.
+function loewner_proven(x)
+    is_loewner_matrix_term(x) && return true
+    find_curvature(x) == Affine && return true
+    iscall(x) || return false
+    f, args = operation(x), arguments(x)
+    if f === broadcast
+        g, xs = constval(args[1]), args[2:end]
+        g in (+, -) && return all(loewner_proven, xs)
+        g === (*) || return false
+        nc, count, scalar, _, _ = split_product(xs; elementwise = true)
+        return count == 1 && scalar isa Number && loewner_proven(nc)
     end
-    return Affine
+    f in (+, -) && return all(loewner_proven, args)
+    f in (adjoint, transpose) && return loewner_proven(args[1])
+    f === (*) || return false
+    nc, count, scalar, left, right = split_product(args)
+    return count == 1 && scalar isa Number && is_congruence(left, right) && loewner_proven(nc)
+end
+
+"""
+    mul_curvature(args; elementwise = false)
+
+Curvature of the product of `args`, at most one of which is non-constant. A
+matrix product `L * M * R` has entries `Σ L[i,k] M[k,l] R[l,j]`, so an entrywise
+curvature of `M` survives only when every `L[i,k] * R[l,j]` shares a sign; a
+Loewner-curved `M` survives only a scalar factor times a congruence `C * M * C'`,
+and the congruence only when all of `M`'s curvature is Loewner (`loewner_proven`).
+With `elementwise`, the product is a broadcast `.*` and positions do not matter.
+"""
+function mul_curvature(args; elementwise = false)
+    non_constant_expr, non_constant_count, scalar, left, right =
+        split_product(args; elementwise)
+    if non_constant_count > 1
+        @warn "DCP does not support multiple non-constant arguments in multiplication"
+        return UnknownCurvature
+    end
+    non_constant_expr === nothing && return Affine
+
+    if loewner_curved(non_constant_expr)
+        scalar isa Number && is_congruence(left, right) || return UnknownCurvature
+        left === right === nothing || loewner_proven(non_constant_expr) ||
+            return UnknownCurvature
+        coeff_sign = getsign(scalar)
+    else
+        coeff_sign = getsign(scalar)
+        left === nothing || (coeff_sign = sign_times(coeff_sign, getsign(left)))
+        right === nothing || (coeff_sign = sign_times(coeff_sign, getsign(right)))
+    end
+    curv = find_curvature(non_constant_expr)
+    curv == Affine && return Affine
+    return if coeff_sign == Negative
+        curv == Convex ? Concave : curv == Concave ? Convex : curv
+    elseif coeff_sign == Positive
+        curv
+    else
+        UnknownCurvature
+    end
 end
 
 function add_curvature(args)
@@ -1163,7 +1307,7 @@ function find_curvature(ex)::Curvature
 
     if iscall(ex)
         f, args = operation(ex), arguments(ex)
-        # @show f
+        any(loewner_curved, args) && !loewner_reader(f, args) && return UnknownCurvature
         if hasdcprule(f)
             rule, args = dcprule(f, args...)
         elseif f === (*)
