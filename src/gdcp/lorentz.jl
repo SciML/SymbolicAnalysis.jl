@@ -290,25 +290,6 @@ function exact_data(a)
     return exact_real(v)
 end
 
-# Positive (semi)definiteness of a symmetric rational matrix by exact elimination.
-function exact_psd(M::AbstractMatrix{Rational{BigInt}}; strict::Bool)
-    M = copy(M)
-    n = size(M, 1)
-    for k in 1:n
-        piv = M[k, k]
-        if piv < 0 || (strict && piv == 0)
-            return false
-        elseif piv == 0
-            all(iszero, @view M[k, (k + 1):n]) || return false
-            continue
-        end
-        for i in (k + 1):n, j in (k + 1):n
-            M[i, j] -= M[i, k] * M[k, j] / piv
-        end
-    end
-    return true
-end
-
 # A rational `r ≥ sqrt(s)` for rational `s ≥ 0`.
 function sqrt_upper(s::Rational{BigInt})
     r = Rational{BigInt}(sqrt(BigFloat(s; precision = 256)))
@@ -326,9 +307,9 @@ function lorentz_quadratic_ok(A)
     d = size(S, 1) - 1
     Abar, avec, sigma = S[1:d, 1:d], S[1:d, d + 1], S[d + 1, d + 1]
     if all(iszero, avec)
-        return exact_psd(Abar + sigma * I; strict = false)
+        return exact_semidefinite(Abar + sigma * I, false)
     end
-    return exact_psd(Abar + (sigma - 2 * sqrt_upper(dot(avec, avec))) * I; strict = true)
+    return exact_semidefinite(Abar + (sigma - 2 * sqrt_upper(dot(avec, avec))) * I, true)
 end
 
 lorentz_cone_ok(b) = b isa AbstractVector && !isempty(b) && b[end] >= 0 &&
