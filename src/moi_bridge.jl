@@ -55,56 +55,15 @@ end
 Add a single ConeConstraint to a JuMP model using generic dispatch.
 """
 function _add_jump_constraint!(model, c::ConeConstraint, jump_vars)
-    if c.cone isa MOI.EqualTo
-        # Scalar equality: single term, expression == 0
-        @assert length(c.terms) == 1
-        ct = c.terms[1]
+    return if c.cone isa MOI.AbstractScalarSet
+        ct = only(c.terms)
         expr = JuMP.AffExpr(ct.constant)
         for (v, coeff) in zip(ct.vars, ct.coeffs)
             JuMP.add_to_expression!(expr, coeff, jump_vars[v])
         end
-        JuMP.@constraint(model, expr == 0)
-
-    elseif c.cone isa MOI.Nonnegatives
-        # Nonnegative constraints: each term ≥ 0
-        for ct in c.terms
-            expr = JuMP.AffExpr(ct.constant)
-            for (v, coeff) in zip(ct.vars, ct.coeffs)
-                JuMP.add_to_expression!(expr, coeff, jump_vars[v])
-            end
-            JuMP.@constraint(model, expr >= 0)
-        end
-
-    elseif c.cone isa MOI.Nonpositives
-        # Nonpositive constraints: each term ≤ 0
-        for ct in c.terms
-            expr = JuMP.AffExpr(ct.constant)
-            for (v, coeff) in zip(ct.vars, ct.coeffs)
-                JuMP.add_to_expression!(expr, coeff, jump_vars[v])
-            end
-            JuMP.@constraint(model, expr <= 0)
-        end
-
-    elseif c.cone isa MOI.GreaterThan
-        @assert length(c.terms) == 1
-        ct = c.terms[1]
-        expr = JuMP.AffExpr(ct.constant)
-        for (v, coeff) in zip(ct.vars, ct.coeffs)
-            JuMP.add_to_expression!(expr, coeff, jump_vars[v])
-        end
-        JuMP.@constraint(model, expr >= c.cone.lower)
-
-    elseif c.cone isa MOI.LessThan
-        @assert length(c.terms) == 1
-        ct = c.terms[1]
-        expr = JuMP.AffExpr(ct.constant)
-        for (v, coeff) in zip(ct.vars, ct.coeffs)
-            JuMP.add_to_expression!(expr, coeff, jump_vars[v])
-        end
-        JuMP.@constraint(model, expr <= c.cone.upper)
-
+        JuMP.@constraint(model, expr in c.cone)
     else
-        # Generic vector cone constraint
+        @assert c.cone isa MOI.AbstractVectorSet
         vec_expr = Vector{JuMP.AffExpr}(undef, length(c.terms))
         for (row, ct) in enumerate(c.terms)
             expr = JuMP.AffExpr(ct.constant)
@@ -140,10 +99,7 @@ function to_moi_model(cf::ConicFormulation)
 
     # Set objective
     obj_vi = var_map[cf.objective_var]
-    obj_func = MOI.ScalarAffineFunction(
-        [MOI.ScalarAffineTerm(1.0, obj_vi)],
-        0.0
-    )
+    obj_func = MOI.ScalarAffineFunction([MOI.ScalarAffineTerm(1.0, obj_vi)], 0.0)
     sense = cf.objective_sense == :minimize ? MOI.MIN_SENSE : MOI.MAX_SENSE
     MOI.set(model, MOI.ObjectiveSense(), sense)
     MOI.set(model, MOI.ObjectiveFunction{typeof(obj_func)}(), obj_func)
@@ -162,37 +118,23 @@ end
 Add a single ConeConstraint to an MOI model using generic dispatch.
 """
 function _add_moi_constraint!(model, c::ConeConstraint, var_map)
-    if c.cone isa MOI.EqualTo
-        # Scalar equality constraint
-        @assert length(c.terms) == 1
-        ct = c.terms[1]
-        terms = [MOI.ScalarAffineTerm(coeff, var_map[v])
-                 for (v, coeff) in zip(ct.vars, ct.coeffs)]
-        func = MOI.ScalarAffineFunction(terms, ct.constant)
-        MOI.add_constraint(model, func, MOI.EqualTo(0.0))
-
-    elseif c.cone isa MOI.GreaterThan
-        @assert length(c.terms) == 1
-        ct = c.terms[1]
-        terms = [MOI.ScalarAffineTerm(coeff, var_map[v])
-                 for (v, coeff) in zip(ct.vars, ct.coeffs)]
+    return if c.cone isa MOI.AbstractScalarSet
+        ct = only(c.terms)
+        terms = [
+            MOI.ScalarAffineTerm(coeff, var_map[v]) for
+                (v, coeff) in zip(ct.vars, ct.coeffs)
+        ]
         func = MOI.ScalarAffineFunction(terms, ct.constant)
         MOI.add_constraint(model, func, c.cone)
-
-    elseif c.cone isa MOI.LessThan
-        @assert length(c.terms) == 1
-        ct = c.terms[1]
-        terms = [MOI.ScalarAffineTerm(coeff, var_map[v])
-                 for (v, coeff) in zip(ct.vars, ct.coeffs)]
-        func = MOI.ScalarAffineFunction(terms, ct.constant)
-        MOI.add_constraint(model, func, c.cone)
-
     else
-        # Generic vector cone constraint
+        @assert c.cone isa MOI.AbstractVectorSet
         vat = MOI.VectorAffineTerm{Float64}[]
         for (row, ct) in enumerate(c.terms)
             for (v, coeff) in zip(ct.vars, ct.coeffs)
-                push!(vat, MOI.VectorAffineTerm(row, MOI.ScalarAffineTerm(coeff, var_map[v])))
+                push!(
+                    vat,
+                    MOI.VectorAffineTerm(row, MOI.ScalarAffineTerm(coeff, var_map[v])),
+                )
             end
         end
         constants = [ct.constant for ct in c.terms]
@@ -234,7 +176,10 @@ function print_conic_form(cf::ConicFormulation; io = stdout)
     println(io, "Conic Formulation:")
     println(io, "  Objective: $(cf.objective_sense) $(cf.objective_var)")
     println(io, "  Original variables: $(join(sort(collect(cf.original_variables)), ", "))")
-    println(io, "  Epigraph variables: $(join(sort(collect(setdiff(cf.variables, cf.original_variables))), ", "))")
+    println(
+        io,
+        "  Epigraph variables: $(join(sort(collect(setdiff(cf.variables, cf.original_variables))), ", "))",
+    )
     println(io, "  Constraints ($(length(cf.constraints))):")
     for (i, c) in enumerate(cf.constraints)
         println(io, "    [$i] $(c.description)")
@@ -256,6 +201,7 @@ function print_conic_form(cf::ConicFormulation; io = stdout)
             println(io, "        row $j: $expr_str")
         end
     end
+    return
 end
 
 export to_jump_model, to_moi_model, print_conic_form, extract_solution

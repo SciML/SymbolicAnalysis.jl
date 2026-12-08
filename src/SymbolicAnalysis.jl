@@ -67,9 +67,7 @@ include("moi_bridge.jl")
 @setup_workload begin
     @compile_workload begin
         @variables x y
-        y_with_domain = setmetadata(
-            y, VarDomain, DomainSets.HalfLine{Number, :open}()
-        )
+        y_with_domain = setmetadata(y, VarDomain, DomainSets.HalfLine{Number, :open}())
 
         ex1 = exp(y_with_domain) - log(y_with_domain) |> unwrap
         analyze(ex1)

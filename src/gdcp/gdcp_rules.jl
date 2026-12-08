@@ -12,10 +12,17 @@ function add_gdcprule(f, manifold, sign, curvature, monotonicity; cone = nothing
     if !(monotonicity isa Tuple)
         monotonicity = (monotonicity,)
     end
-    return gdcprules_dict[f] = makegrule(manifold, sign, curvature, monotonicity; cone = cone)
+    return gdcprules_dict[f] =
+        makegrule(manifold, sign, curvature, monotonicity; cone = cone)
 end
 function makegrule(manifold, sign, curvature, monotonicity; cone = nothing)
-    return (manifold = manifold, sign = sign, gcurvature = curvature, gmonotonicity = monotonicity, cone = cone)
+    return (
+        manifold = manifold,
+        sign = sign,
+        gcurvature = curvature,
+        gmonotonicity = monotonicity,
+        cone = cone,
+    )
 end
 
 hasgdcprule(f::Function) = haskey(gdcprules_dict, f)
@@ -188,7 +195,7 @@ function find_gcurvature(ex)
             return GUnknownCurvature
         end
 
-        if f_curvature == Convex || f_curvature == Affine
+        if f_curvature == Convex
             convex_ok = all(enumerate(args)) do (i, arg)
                 arg_curv = find_gcurvature(arg)
                 m = get_arg_property(f_monotonicity, i, args)
@@ -197,7 +204,7 @@ function find_gcurvature(ex)
                 elseif arg_curv == GConcave
                     m == Decreasing
                 elseif arg_curv == GLinear
-                    m == Increasing || m == Decreasing || m == GIncreasing || m == GDecreasing
+                    true
                 else
                     false  # GUnknownCurvature
                 end
@@ -222,6 +229,42 @@ function find_gcurvature(ex)
                 end
             end
             if concave_ok
+                return GConcave
+            else
+                return GUnknownCurvature
+            end
+        elseif f_curvature == Affine
+            # Affine composition preserves linearity for linear args, but can still
+            # preserve convexity/concavity depending on argument curvature.
+            if all(find_gcurvature(arg) == GLinear for arg in args)
+                return GLinear
+            elseif all(enumerate(args)) do (i, arg)
+                    arg_curv = find_gcurvature(arg)
+                    m = get_arg_property(f_monotonicity, i, args)
+                    if arg_curv == GConvex
+                        m == Increasing
+                    elseif arg_curv == GConcave
+                        m == Decreasing
+                    elseif arg_curv == GLinear
+                        true
+                    else
+                        false
+                    end
+                end
+                return GConvex
+            elseif all(enumerate(args)) do (i, arg)
+                    arg_curv = find_gcurvature(arg)
+                    m = get_arg_property(f_monotonicity, i, args)
+                    if arg_curv == GConcave
+                        m == Increasing
+                    elseif arg_curv == GConvex
+                        m == Decreasing
+                    elseif arg_curv == GLinear
+                        true
+                    else
+                        false
+                    end
+                end
                 return GConcave
             else
                 return GUnknownCurvature

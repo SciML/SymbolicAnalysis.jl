@@ -11,10 +11,16 @@ using Symbolics: Symbolic, @register_symbolic, unwrap, variables
 @register_symbolic Manifolds.distance(
     M::Manifolds.Lorentz,
     p::AbstractVector,
-    q::Union{Symbolics.Arr, AbstractVector}
+    q::Union{Symbolics.Arr, AbstractVector},
 ) false
-add_gdcprule(Manifolds.distance, Manifolds.Lorentz, Positive, GConvex, GAnyMono;
-    cone = MOI.SecondOrderCone)
+add_gdcprule(
+    Manifolds.distance,
+    Manifolds.Lorentz,
+    Positive,
+    GConvex,
+    GAnyMono;
+    cone = MOI.SecondOrderCone,
+)
 
 """
     lorentz_log_barrier(p)
@@ -33,8 +39,14 @@ function lorentz_log_barrier(p::AbstractVector)
 end
 
 @register_symbolic lorentz_log_barrier(p::Union{Symbolics.Arr, AbstractVector})
-add_gdcprule(lorentz_log_barrier, Manifolds.Lorentz, Positive, GConvex, GIncreasing;
-    cone = MOI.ExponentialCone)
+add_gdcprule(
+    lorentz_log_barrier,
+    Manifolds.Lorentz,
+    AnySign,
+    GConvex,
+    GIncreasing;
+    cone = MOI.ExponentialCone,
+)
 
 """
     lorentz_homogeneous_quadratic(A::AbstractMatrix, p::AbstractVector)
@@ -71,10 +83,16 @@ end
 
 @register_symbolic lorentz_homogeneous_quadratic(
     A::AbstractMatrix,
-    p::Union{Symbolics.Arr, AbstractVector}
+    p::Union{Symbolics.Arr, AbstractVector},
 )
-add_gdcprule(lorentz_homogeneous_quadratic, Manifolds.Lorentz, Positive, GConvex, GAnyMono;
-    cone = MOI.SecondOrderCone)
+add_gdcprule(
+    lorentz_homogeneous_quadratic,
+    Manifolds.Lorentz,
+    Positive,
+    GConvex,
+    GAnyMono;
+    cone = MOI.SecondOrderCone,
+)
 
 """
     lorentz_homogeneous_diagonal(a::AbstractVector, p::AbstractVector)
@@ -105,10 +123,16 @@ end
 
 @register_symbolic lorentz_homogeneous_diagonal(
     a::AbstractVector,
-    p::Union{Symbolics.Arr, AbstractVector}
+    p::Union{Symbolics.Arr, AbstractVector},
 )
-add_gdcprule(lorentz_homogeneous_diagonal, Manifolds.Lorentz, Positive, GConvex, GAnyMono;
-    cone = MOI.SecondOrderCone)
+add_gdcprule(
+    lorentz_homogeneous_diagonal,
+    Manifolds.Lorentz,
+    Positive,
+    GConvex,
+    GAnyMono;
+    cone = MOI.SecondOrderCone,
+)
 
 """
     lorentz_nonhomogeneous_quadratic(A::AbstractMatrix, b::AbstractVector, c::Real, p::AbstractVector)
@@ -127,7 +151,7 @@ function lorentz_nonhomogeneous_quadratic(
         A::AbstractMatrix,
         b::AbstractVector,
         c::Real,
-        p::AbstractVector
+        p::AbstractVector,
     )
     # Check if b is in the Lorentz cone
     b_head = b[1:(end - 1)]
@@ -147,10 +171,16 @@ end
     A::AbstractMatrix,
     b::AbstractVector,
     c::Real,
-    p::Vector{Num}
+    p::Vector{Num},
 )
-add_gdcprule(lorentz_nonhomogeneous_quadratic, Manifolds.Lorentz, AnySign, GConvex, AnyMono;
-    cone = MOI.SecondOrderCone)
+add_gdcprule(
+    lorentz_nonhomogeneous_quadratic,
+    Manifolds.Lorentz,
+    AnySign,
+    GConvex,
+    AnyMono;
+    cone = MOI.SecondOrderCone,
+)
 
 """
     lorentz_least_squares(X::AbstractMatrix, y::AbstractVector, p::AbstractVector)
@@ -174,8 +204,14 @@ function lorentz_least_squares(X::AbstractMatrix, y::AbstractVector, p::Abstract
 end
 
 @register_symbolic lorentz_least_squares(X::Matrix{Num}, y::Vector{Num}, p::Vector{Num})
-add_gdcprule(lorentz_least_squares, Manifolds.Lorentz, Positive, GConvex, AnyMono;
-    cone = MOI.SecondOrderCone)
+add_gdcprule(
+    lorentz_least_squares,
+    Manifolds.Lorentz,
+    Positive,
+    GConvex,
+    AnyMono;
+    cone = MOI.SecondOrderCone,
+)
 
 """
     lorentz_transform(O::AbstractMatrix, p::AbstractVector)
@@ -207,7 +243,7 @@ end
 
 @register_symbolic lorentz_transform(
     O::AbstractMatrix,
-    p::Union{Symbolics.Arr, AbstractVector}
+    p::Union{Symbolics.Arr, AbstractVector},
 )
 # Not adding a rule since this preserves geodesic convexity but doesn't have a specific curvature
 

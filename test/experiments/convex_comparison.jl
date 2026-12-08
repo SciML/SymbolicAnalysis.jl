@@ -9,13 +9,15 @@ Run with: julia --project=test test/experiments/convex_comparison.jl
 using Random
 Random.seed!(42)
 
-m = 4; n = 5
-A = randn(m, n); b = randn(m)
+m = 4;
+n = 5;
+A = randn(m, n);
+b = randn(m);
 
-println("=" ^ 70)
+println("="^70)
 println("  Problem: minimize ||Ax - b||²  s.t.  x >= 0")
 println("  A is $m × $n, b is $m × 1")
-println("=" ^ 70)
+println("="^70)
 
 # ─────────────────────────────────────────────────────────────────────
 # Convex.jl
@@ -32,7 +34,7 @@ println("  number of variables: $n")
 solve!(problem, SCS.Optimizer; silent = true)
 println("  status:   $(problem.status)")
 println("  optval:   $(problem.optval)")
-println("  x*:       $(round.(vec(x_cvx.value), digits=6))")
+println("  x*:       $(round.(vec(x_cvx.value), digits = 6))")
 
 # ─────────────────────────────────────────────────────────────────────
 # SymbolicAnalysis.jl
@@ -104,7 +106,7 @@ println("\n  status:   $(JuMP.termination_status(model))")
 println("  optval:   $(JuMP.objective_value(model))")
 orig_names_sorted = sort(collect(cf.original_variables))
 x_vals = [JuMP.value(jump_orig[vname]) for vname in orig_names_sorted]
-println("  x*:       $(round.(x_vals, digits=6))")
+println("  x*:       $(round.(x_vals, digits = 6))")
 
 # ─────────────────────────────────────────────────────────────────────
 # Compare
@@ -113,6 +115,6 @@ println("  x*:       $(round.(x_vals, digits=6))")
 println("\n── Comparison ──")
 cvx_val = problem.optval
 sa_val = JuMP.objective_value(model)
-println("  Convex.jl optval:            $(round(cvx_val, digits=8))")
-println("  SymbolicAnalysis.jl optval:  $(round(sa_val, digits=8))")
-println("  Difference:                  $(round(abs(cvx_val - sa_val), digits=10))")
+println("  Convex.jl optval:            $(round(cvx_val, digits = 8))")
+println("  SymbolicAnalysis.jl optval:  $(round(sa_val, digits = 8))")
+println("  Difference:                  $(round(abs(cvx_val - sa_val), digits = 10))")

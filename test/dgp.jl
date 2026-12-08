@@ -27,7 +27,8 @@ SymbolicAnalysis.getcurvature(ex)
 
 @variables Sigma[1:5, 1:5]
 xs = [rand(5) for i in 1:2]
-ex = sum(SymbolicAnalysis.log_quad_form(x, inv(Sigma)) for x in xs) +
+ex =
+    sum(SymbolicAnalysis.log_quad_form(x, inv(Sigma)) for x in xs) +
     1 / 5 * logdet(Sigma) |> Symbolics.unwrap
 analyze_res = SymbolicAnalysis.analyze(ex, M)
 @test analyze_res.gcurvature == SymbolicAnalysis.GConvex
@@ -147,7 +148,7 @@ prob = OptimizationProblem(
     optf,
     Array{Float64}(LinearAlgebra.I(5));
     manifold = M,
-    structural_analysis = true
+    structural_analysis = true,
 )
 
 opt = OptimizationManopt.GradientDescentOptimizer()
@@ -244,7 +245,8 @@ anres = analyze(ex, M)
 
 A = rand(5, 5)
 A = A * A'
-ex = logdet(SymbolicAnalysis.affine_map(SymbolicAnalysis.hadamard_product, X, A, B)) |>
+ex =
+    logdet(SymbolicAnalysis.affine_map(SymbolicAnalysis.hadamard_product, X, A, B)) |>
     unwrap
 anres = analyze(ex, M)
 @test anres.gcurvature == SymbolicAnalysis.GConvex
