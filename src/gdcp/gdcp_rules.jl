@@ -111,6 +111,65 @@ function makegrule(manifold, sign, curvature, monotonicity)
     return GDCPRule(manifold, sign, curvature, monotonicity)
 end
 
+"""
+    constant_factors_ok(f, args)
+
+Whether the constant factors of the gDCP atom call `f(args...)` meet the
+preconditions under which the atom's registered rule holds. Atoms without such
+preconditions accept any arguments; `hadamard_product`, `affine_map` and
+`sdivergence` add methods.
+"""
+constant_factors_ok(f, args) = true
+
+# Per-analysis memo of constant-factor checks. `valid` maps a call node to its
+# `valid_constant_factors` result; `semidefinite` maps `(matrix, strict)` to the
+# exact (semi)definiteness proof, keyed on the constant matrix's identity so
+# trees rebuilt by the `propagate_*` walks still share it.
+struct FactorCache
+    valid::IdDict{Any, Bool}
+    semidefinite::IdDict{Any, Bool}
+end
+FactorCache() = FactorCache(IdDict{Any, Bool}(), IdDict{Any, Bool}())
+
+const FACTOR_CACHE_KEY = :SymbolicAnalysis_factor_cache
+
+current_factor_cache() = get(task_local_storage(), FACTOR_CACHE_KEY, nothing)
+
+function with_factor_cache(f)
+    current_factor_cache() === nothing || return f()
+    tls = task_local_storage()
+    tls[FACTOR_CACHE_KEY] = FactorCache()
+    try
+        return f()
+    finally
+        delete!(tls, FACTOR_CACHE_KEY)
+    end
+end
+
+"""
+    valid_constant_factors(ex)
+
+`false` when some call in `ex` (including `ex` itself) fails
+`constant_factors_ok`. Such a node may not be a point of the manifold,
+so its gDCP sign rule is unavailable and expressions containing it get
+`GUnknownCurvature`. Outer operations can still establish a sign through their
+Euclidean rules, such as `Positive` for `abs`.
+Within an analysis each node's result is computed once and reused by its
+ancestors.
+"""
+function valid_constant_factors(ex, cache = current_factor_cache())
+    iscall(ex) || return true
+    if cache !== nothing
+        hit = get(cache.valid, ex, nothing)
+        hit === nothing || return hit
+    end
+    args = arguments(ex)
+    ok = constant_factors_ok(operation(ex), args) &&
+        all(a -> valid_constant_factors(a, cache), args)
+    cache === nothing || (cache.valid[ex] = ok)
+    return ok
+end
+
 hasgdcprule(f::Function) = haskey(gdcprules_dict, f)
 hasgdcprule(f) = false
 gdcprule(f, args...) = gdcprules_dict[f], args
@@ -161,36 +220,13 @@ function symmetric_const(x)
     return v isa AbstractMatrix && ishermitian(v)
 end
 
-# Exact test: every finite float is a rational, so converting to
-# `Rational{BigInt}` and running a pivoted LDLᵀ decides PSD without rounding.
-function psd_const(x)
+function full_column_rank(x)
     isconstarg(x) || return false
     v = map(constval, constval(x))
-    v isa AbstractMatrix && size(v, 1) == size(v, 2) || return false
-    all(y -> y isa Union{Integer, Rational, AbstractFloat} && isfinite(y), v) || return false
-    A = Matrix{Rational{BigInt}}(v)
-    A == transpose(A) || return false
-    while !isempty(A)
-        d = diag(A)
-        any(<(0), d) && return false
-        k = argmax(d)
-        p = A[k, k]
-        # A PSD matrix with a zero diagonal entry has a zero row there.
-        iszero(p) && return iszero(A)
-        r = [1:(k - 1); (k + 1):size(A, 1)]
-        a = A[r, k]
-        A = A[r, r] - a * transpose(a) / p
-    end
-    return true
-end
-
-function nonsingular_const(x)
-    isconstarg(x) || return false
-    v = map(constval, constval(x))
-    v isa AbstractMatrix && size(v, 1) == size(v, 2) || return false
+    v isa AbstractMatrix && size(v, 1) >= size(v, 2) || return false
     A = float.(v)
     if eltype(A) <: Union{Float32, Float64, ComplexF32, ComplexF64}
-        return LinearAlgebra.rank(A) == size(A, 1)
+        return LinearAlgebra.rank(A) == size(A, 2)
     end
     # Pivoted QR supports generic precision and a scale-relative rank threshold.
     R = LinearAlgebra.qr(A, LinearAlgebra.ColumnNorm()).R
@@ -198,6 +234,14 @@ function nonsingular_const(x)
     isempty(d) && return true
     return minimum(d) > size(A, 1) * eps(real(float(one(eltype(A))))) * maximum(d)
 end
+
+function nonsingular_const(x)
+    isconstarg(x) || return false
+    v = constval(x)
+    return v isa AbstractMatrix && size(v, 1) == size(v, 2) && full_column_rank(x)
+end
+
+positive_diagonal(B) = all(x -> constval(x) > 0, diag(map(constval, constval(B))))
 
 function manifold_point(ex, M = nothing; shifts::Bool = true)
     issym(ex) && return fits_manifold(ex, M)
@@ -213,7 +257,16 @@ function manifold_point(ex, M = nothing; shifts::Bool = true)
             all(a -> isconstarg(a) ? positive_const(a) : manifold_point(a, M; shifts), args)
     elseif f === (+) && shifts
         return any(!isconstarg, args) &&
-            all(a -> isconstarg(a) ? psd_const(a) : manifold_point(a, M; shifts), args)
+            all(a -> isconstarg(a) ? psd_constant(a) : manifold_point(a, M; shifts), args)
+    elseif f === hadamard_product && shifts
+        # B ∘ X ⪰ λₘᵢₙ(X) Diagonal(diag(B)) ≻ 0 for PSD B with a positive diagonal.
+        return manifold_point(args[1], M; shifts) && psd_constant(args[2]) &&
+            positive_diagonal(args[2])
+    elseif f === affine_map && shifts
+        g = constval(args[1])
+        return (g === conjugation || g === hadamard_product) && length(args) == 4 &&
+            valid_constant_factors(ex) && pd_constant(args[3]) &&
+            manifold_point(args[2], M; shifts)
     end
     return false
 end
@@ -392,6 +445,89 @@ function add_gcurvature(args, M = nothing)
     end
 end
 
+# A matrix argument's geodesic curvature on the SPD cone is in the Loewner order, so a Euclidean rule over a matrix argument keeps its
+# monotonicity only when the atom is monotone in that order. `tr`, a full `sum`,
+# the main `diag` and `quad_form`'s matrix slot are PSD-weighted linear functionals.
+# On the PSD cone `|A[i,j]| ≤ √(A[i,i]·A[j,j])`, so `maximum` and `norm(A, Inf)`
+# read only the diagonal; for an even integer `p` the gradient of `Σ A[i,j]^p` is
+# a Hadamard power of `A`, PSD by the Schur product theorem. The entrywise 1-norm,
+# `minimum`, `sum_largest`, column sums and nonlinear broadcasts are not monotone
+# there (see test/dgp.jl).
+const LOEWNER_LINEAR_READERS = (
+    LinearAlgebra.tr, sum, adjoint, transpose, +, -, quad_form,
+)
+
+# `diag(A, k)` for `k ≠ 0` reads off-diagonal entries, which are neither signed
+# nor geodesically convex on the SPD cone.
+function main_diagonal(args)
+    length(args) == 1 && return true
+    k = constval(args[2])
+    return k isa Integer && iszero(k)
+end
+
+function gdcprule(f::typeof(LinearAlgebra.diag), args...)
+    main_diagonal(args) && return gdcprules_dict[f], args
+    return makegrule(SymmetricPositiveDefinite, AnySign, GUnknownCurvature, (GAnyMono,)), args
+end
+
+# `(c, g)` when `a` is `c .* g` for a real scalar `c`, else `nothing`.
+function scalar_broadcast(a)
+    iscall(a) && operation(a) === broadcast || return nothing
+    args = arguments(a)
+    length(args) == 3 && constval(args[1]) === (*) || return nothing
+    for (c, g) in ((args[2], args[3]), (args[3], args[2]))
+        v = constval(c)
+        v isa Real && (issym(g) || iscall(g)) && return v, g
+    end
+    return nothing
+end
+
+# Proven definiteness: `Positive` for a positive definite matrix, `Negative` for a
+# negative multiple of one. `getsign` can also hold an entrywise sign.
+function loewner_sign(a, M)
+    manifold_point(a, M) && return Positive
+    m = scalar_broadcast(a)
+    (m === nothing || iszero(m[1])) && return AnySign
+    s = loewner_sign(m[2], M)
+    s == AnySign && return AnySign
+    return (m[1] > 0) == (s == Positive) ? Positive : Negative
+end
+
+# `norm(c .* A) = |c| * norm(A)`, so a nonzero scalar does not affect the curvature.
+function norm_operands(args)
+    m = scalar_broadcast(args[1])
+    (m === nothing || iszero(m[1])) && return args
+    return [m[2]; args[2:end]]
+end
+
+function loewner_monotonicity(f, args, monotonicity, M)
+    mats = filter(a -> SymbolicUtils.symtype(a) <: AbstractMatrix, collect(args))
+    isempty(mats) && return monotonicity
+    signs_are(s) = all(a -> loewner_sign(a, M) == s, mats)
+    f in LOEWNER_LINEAR_READERS && return monotonicity
+    f === LinearAlgebra.diag && return main_diagonal(args) ? monotonicity : AnyMono
+    if f isa SymbolicUtils.Mapreducer{typeof(identity)}
+        f.dims isa Colon || return AnyMono
+        f.reduce === Base.add_sum && return monotonicity
+        f.reduce === max && return signs_are(Positive) ? monotonicity : AnyMono
+        f.reduce === min && return signs_are(Negative) ? monotonicity : AnyMono
+        return AnyMono
+    end
+    f === maximum && return signs_are(Positive) ? monotonicity : AnyMono
+    f === minimum && return signs_are(Negative) ? monotonicity : AnyMono
+    if f === LinearAlgebra.norm
+        p = length(args) == 1 ? 2 : constval(args[2])
+        p isa Number && (p == Inf || (isinteger(p) && iseven(p) && p > 0)) || return AnyMono
+        return signs_are(Positive) ? Increasing : AnyMono
+    end
+    if f === broadcast
+        g, xs = constval(args[1]), args[2:end]
+        g in (+, -) && return monotonicity
+        g === (*) && count(a -> !(constval(a) isa Number), xs) == 1 && return monotonicity
+    end
+    return AnyMono
+end
+
 # Atoms that are a supremum of positive linear functionals of `X` (plus a
 # constant), so `f(C + X)` and `f(B + Φ(X))` stay geodesically convex for any
 # constant `C`, PSD `B` and positive linear `Φ`. `inv` and `logdet` are not:
@@ -410,20 +546,43 @@ function positive_image(ex, M = nothing)
     return false
 end
 
-# `logdet(B + Φ(X))` is geodesically convex for PSD `B` and positive linear `Φ`.
+# Whether a `positive_image` is positive definite, not merely semidefinite, at
+# every SPD point, given that its constant factors are valid.
+function definite_image(a, M)
+    spd_point(a, M) && return true
+    g, args = operation(a), arguments(a)
+    if g === conjugation
+        return full_column_rank(args[2])
+    elseif g === hadamard_product
+        return positive_diagonal(args[2])
+    elseif g === affine_map
+        h = constval(args[1])
+        h === conjugation && return full_column_rank(args[4]) || pd_constant(args[3])
+        h === hadamard_product && return positive_diagonal(args[3]) || pd_constant(args[4])
+        return pd_constant(args[3])
+    end
+    return g === LinearAlgebra.diag
+end
+
+# `logdet(B + Φ(X))` is geodesically convex for PSD `B` and positive linear `Φ`
+# when `B + Φ(X)` is positive definite; a singular image makes `logdet` `-Inf`.
 # Only these positive images qualify; isometric constructors (`inv`, `adjoint`,
 # `transpose`, `*`) are absent so bare `logdet(X)` stays `GLinear` via its table rule.
 function logdet_gconvex_arg(a, M = nothing)
     iscall(a) || return false
-    g = operation(a)
+    g, args = operation(a), arguments(a)
     if g === (+)
-        return count(!isconstarg, arguments(a)) == 1 &&
-            all(x -> isconstarg(x) ? psd_const(x) : positive_image(x, M), arguments(a))
+        return count(!isconstarg, args) == 1 &&
+            all(x -> isconstarg(x) ? psd_constant(x) : positive_image(x, M), args) &&
+            (
+            any(x -> !isconstarg(x) && definite_image(x, M), args) ||
+                any(x -> isconstarg(x) && pd_constant(x), args)
+        )
     end
     return (
         g === conjugation || g === LinearAlgebra.diag || g === affine_map ||
             g === hadamard_product
-    ) && positive_image(a, M)
+    ) && positive_image(a, M) && definite_image(a, M)
 end
 
 function geodesic_rule_arg(f, a, M = nothing)
@@ -448,13 +607,27 @@ function geodesic_rule_arg(f, a, M = nothing)
     return false
 end
 
+# `c .* g` with `c > 0` keeps the curvature of a geodesically curved `g`. Negative
+# `c` is excluded: `X` is labelled `GLinear` but is only Loewner-convex, so adding a
+# `GConcave` matrix to it would certify a false concavity.
+function positive_multiple_gcurvature(ex, M)
+    m = scalar_broadcast(ex)
+    (m === nothing || m[1] <= 0) && return GUnknownCurvature
+    return find_gcurvature(m[2], M)
+end
+
 function find_gcurvature(ex, M = nothing)
+    # Checked before any stored curvature: a constant factor is a mutable matrix,
+    # so metadata from an earlier analysis can certify a factor that is now invalid.
+    iscall(ex) && !valid_constant_factors(ex) && return GUnknownCurvature
     if hasgcurvature(ex)
         return getgcurvature(ex)
     end
     if iscall(ex)
         f, args = operation(ex), arguments(ex)
         atom_dims_ok(f, args) || return GUnknownCurvature
+        multiple = positive_multiple_gcurvature(ex, M)
+        multiple in (GConvex, GConcave) && return multiple
         knowngcurv = false
         f_curvature = GUnknownCurvature
         f_monotonicity = (GAnyMono,)
@@ -531,11 +704,14 @@ function find_gcurvature(ex, M = nothing)
         # B = [2.8936 0.3831; 0.3831 0.7551] the geodesic midpoint gives 2.3890
         # against a chord of 3.8712 — below it, so concavity is refuted.
         if !knowngcurv
+            f === LinearAlgebra.norm && (args = norm_operands(args))
             (hasdcprule(f) && any(a -> find_gcurvature(a, M) in (GConvex, GConcave), args)) ||
                 return GUnknownCurvature
+            # `dcprule(broadcast, g, xs...)` drops `g`, which the Loewner check needs.
+            call_args = args
             rule, args = dcprule(f, args...)
             f_curvature = rule.curvature
-            f_monotonicity = rule.monotonicity
+            f_monotonicity = loewner_monotonicity(f, call_args, rule.monotonicity, M)
         end
 
         if f_curvature == Convex || f_curvature == Affine
@@ -558,7 +734,7 @@ function find_gcurvature(ex, M = nothing)
         elseif f_curvature == Concave
             if all(enumerate(args)) do (i, arg)
                     arg_curv = find_gcurvature(arg, M)
-                    m = f_monotonicity[i]
+                    m = get_arg_property(f_monotonicity, i, args)
                     if arg_curv == GConcave
                         m == Increasing
                     elseif arg_curv == GConvex
@@ -612,6 +788,8 @@ function propagate_gcurvature(ex, M::AbstractManifold)
     # `propagate_sign` leaves behind. `find_gcurvature` falls back to the Euclidean
     # rule table for atoms with no geodesic rule and picks up `increasing_if_positive`
     # with it, so `distance(M, A, X)^2` needs `distance`'s manifold sign to compose.
-    ex = propagate_sign(ex, M)
-    return Postwalk(x -> issym(x) || iscall(x) ? setgcurvature(x, node_gcurvature(x, M)) : x)(ex)
+    return with_factor_cache() do
+        ex = propagate_sign(ex, M)
+        Postwalk(x -> issym(x) || iscall(x) ? setgcurvature(x, node_gcurvature(x, M)) : x)(ex)
+    end
 end

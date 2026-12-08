@@ -266,8 +266,10 @@ These signs and curvatures hold at a point of the manifold, so they apply only w
 the atom's matrix argument provably is one: the variable `X` itself, or `X` passed
 through `inv`, `adjoint`, `transpose`, a positive scalar multiple, or `conjugation` by
 a constant nonsingular matrix. The sign rule also accepts sums of such points and
-constant positive semidefinite matrices (`X + γI`). Any other argument, such as
-`X .- 5`, `-X` or `X - 5I`, falls back to the Euclidean rule, so `tr(X .- 5)` has no
+constant positive semidefinite matrices (`X + γI`), `hadamard_product(X, B)` for a
+positive semidefinite `B` with a positive diagonal, and `affine_map` over `conjugation`
+or `hadamard_product` with a positive definite additive constant. Any other argument,
+such as `X .- 5`, `-X` or `X - 5I`, falls back to the Euclidean rule, so `tr(X .- 5)` has no
 sign. For `tr`, `sum` and `diag`, geodesic convexity also survives adding any
 constant to the point. For `eigmax` and `eigsummax` the constant must be symmetric
 (a symmetric matrix, or a scalar via `.-` / `.+`), so `eigmax(X .- 5)` is `GConvex`
@@ -275,6 +277,23 @@ but `eigmax(X + [0 3; 0 0])` is not. These mathematical preservation properties
 are subject to the analyzer's recognition of the symbolic operation. In particular,
 `sum(X)` and `sum(X .- 5)` can return `AnySign` and `GUnknownCurvature` rather than
 receiving the certificates in the table.
+
+The `affine_map` and `hadamard_product` rules hold only for numeric positive
+semidefinite constant factors: the Hadamard factor `B` in `B ∘ X` (Schur product
+theorem) and the additive constant `B` in `B + f(X, Y)`; the conjugation factor `Y`
+must be a numeric real matrix. Any other factor, including a symbolic one, provides
+no gDCP sign or curvature premise: the atom gets `AnySign` and `GUnknownCurvature`,
+and no geodesic curvature is derived for expressions containing it, although outer
+operations may still establish a sign independently (e.g. `abs` or `norm`). The same
+holds for `sdivergence` unless each constant argument is numeric positive definite.
+These checks require exact symmetry and definiteness: a floating-point matrix
+that is symmetric or positive semidefinite only up to rounding is refused.
+
+A `logdet` over `conjugation`, `hadamard_product` or `affine_map` is certified
+geodesically convex only when the image is positive definite for every SPD `X`, since
+a singular image makes `logdet` equal to `-Inf`: the conjugation factor `Y` has full
+column rank, the Hadamard factor has a positive diagonal, or, for `affine_map`, the
+additive constant is positive definite.
 
 ## DGCP Atoms (Lorentz Model)
 
