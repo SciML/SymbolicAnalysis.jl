@@ -289,6 +289,12 @@ holds for `sdivergence` unless each constant argument is numeric positive defini
 These checks require exact symmetry and definiteness: a floating-point matrix
 that is symmetric or positive semidefinite only up to rounding is refused.
 
+A `logdet` over `conjugation`, `hadamard_product` or `affine_map` is certified
+geodesically convex only when the image is positive definite for every SPD `X`, since
+a singular image makes `logdet` equal to `-Inf`: the conjugation factor `Y` has full
+column rank, the Hadamard factor has a positive diagonal, or, for `affine_map`, the
+additive constant is positive definite.
+
 ## DGCP Atoms (Lorentz Model)
 
 | Atom                          | Sign     | Geodesic Curvature | Monotonicity |

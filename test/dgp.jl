@@ -350,6 +350,31 @@ Base.getindex(C::CountingMatrix, i::Int, j::Int) = (C.reads[] += 1; C.A[i, j])
     @test gconvex(log(tr(had(X2, Hpsd))))
     @test gconvex(logdet(aff(cj, X2, I2, A0)))
 
+    # `logdet` needs a positive definite image, not only a positive semidefinite one.
+    P0 = [1.0 0.0; 0.0 0.0]
+    Z = zeros(2, 2)
+    @test logdet(P0 .* [2.0 0.5; 0.5 3.0]) == -Inf
+    for ex in (
+            had(X2, P0), had(inv(X2), P0), had(X2, Z), cj(X2, Z), cj(X2, [1.0 2.0; 2.0 4.0]),
+            aff(cj, X2, Z, Z), aff(cj, X2, P0, P0), aff(had, X2, P0, P0),
+        )
+        @test !gconvex(logdet(ex))
+    end
+    for ex in (
+            had(X2, ones(2, 2)), had(X2, Hpsd), cj(X2, reshape([1.0, 2.0], 2, 1)),
+            aff(cj, X2, I2, Z), aff(cj, X2, Z, A0), aff(had, X2, P0, I2),
+            aff(had, X2, Hpsd, Z), X2 + P0,
+        )
+        @test gconvex(logdet(ex))
+    end
+    @variables X1[1:1, 1:1]
+    wide = logdet(cj(X1, [1.0 2.0]))
+    @test analyze(wide, SymmetricPositiveDefinite(1)).gcurvature != SymbolicAnalysis.GConvex
+    # `C + atom` has no public constructor, so the summed term is built directly.
+    shifted(C) = SymbolicAnalysis.SymbolicUtils.term(+, C, unwrap(had(X2, P0)); type = Matrix{Real})
+    @test !SymbolicAnalysis.logdet_gconvex_arg(shifted(P0), M2)
+    @test SymbolicAnalysis.logdet_gconvex_arg(shifted(I2), M2)
+
     # Matrices that are PSD only up to rounding are refused: Hadamard products
     # scale the negative eigenvalue by large entries of X.
     Beps = [1.0 0.0; 0.0 -2eps()]

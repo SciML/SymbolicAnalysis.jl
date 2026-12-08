@@ -220,13 +220,13 @@ function symmetric_const(x)
     return v isa AbstractMatrix && ishermitian(v)
 end
 
-function nonsingular_const(x)
+function full_column_rank(x)
     isconstarg(x) || return false
     v = map(constval, constval(x))
-    v isa AbstractMatrix && size(v, 1) == size(v, 2) || return false
+    v isa AbstractMatrix && size(v, 1) >= size(v, 2) || return false
     A = float.(v)
     if eltype(A) <: Union{Float32, Float64, ComplexF32, ComplexF64}
-        return LinearAlgebra.rank(A) == size(A, 1)
+        return LinearAlgebra.rank(A) == size(A, 2)
     end
     # Pivoted QR supports generic precision and a scale-relative rank threshold.
     R = LinearAlgebra.qr(A, LinearAlgebra.ColumnNorm()).R
@@ -234,6 +234,14 @@ function nonsingular_const(x)
     isempty(d) && return true
     return minimum(d) > size(A, 1) * eps(real(float(one(eltype(A))))) * maximum(d)
 end
+
+function nonsingular_const(x)
+    isconstarg(x) || return false
+    v = constval(x)
+    return v isa AbstractMatrix && size(v, 1) == size(v, 2) && full_column_rank(x)
+end
+
+positive_diagonal(B) = all(x -> constval(x) > 0, diag(map(constval, constval(B))))
 
 function manifold_point(ex, M = nothing; shifts::Bool = true)
     issym(ex) && return fits_manifold(ex, M)
@@ -253,7 +261,7 @@ function manifold_point(ex, M = nothing; shifts::Bool = true)
     elseif f === hadamard_product && shifts
         # B ∘ X ⪰ λₘᵢₙ(X) Diagonal(diag(B)) ≻ 0 for PSD B with a positive diagonal.
         return manifold_point(args[1], M; shifts) && psd_constant(args[2]) &&
-            all(x -> constval(x) > 0, diag(map(constval, constval(args[2]))))
+            positive_diagonal(args[2])
     elseif f === affine_map && shifts
         g = constval(args[1])
         return (g === conjugation || g === hadamard_product) && length(args) == 4 &&
@@ -538,20 +546,43 @@ function positive_image(ex, M = nothing)
     return false
 end
 
-# `logdet(B + Φ(X))` is geodesically convex for PSD `B` and positive linear `Φ`.
+# Whether a `positive_image` is positive definite, not merely semidefinite, at
+# every SPD point, given that its constant factors are valid.
+function definite_image(a, M)
+    spd_point(a, M) && return true
+    g, args = operation(a), arguments(a)
+    if g === conjugation
+        return full_column_rank(args[2])
+    elseif g === hadamard_product
+        return positive_diagonal(args[2])
+    elseif g === affine_map
+        h = constval(args[1])
+        h === conjugation && return full_column_rank(args[4]) || pd_constant(args[3])
+        h === hadamard_product && return positive_diagonal(args[3]) || pd_constant(args[4])
+        return pd_constant(args[3])
+    end
+    return g === LinearAlgebra.diag
+end
+
+# `logdet(B + Φ(X))` is geodesically convex for PSD `B` and positive linear `Φ`
+# when `B + Φ(X)` is positive definite; a singular image makes `logdet` `-Inf`.
 # Only these positive images qualify; isometric constructors (`inv`, `adjoint`,
 # `transpose`, `*`) are absent so bare `logdet(X)` stays `GLinear` via its table rule.
 function logdet_gconvex_arg(a, M = nothing)
     iscall(a) || return false
-    g = operation(a)
+    g, args = operation(a), arguments(a)
     if g === (+)
-        return count(!isconstarg, arguments(a)) == 1 &&
-            all(x -> isconstarg(x) ? psd_constant(x) : positive_image(x, M), arguments(a))
+        return count(!isconstarg, args) == 1 &&
+            all(x -> isconstarg(x) ? psd_constant(x) : positive_image(x, M), args) &&
+            (
+            any(x -> !isconstarg(x) && definite_image(x, M), args) ||
+                any(x -> isconstarg(x) && pd_constant(x), args)
+        )
     end
     return (
         g === conjugation || g === LinearAlgebra.diag || g === affine_map ||
             g === hadamard_product
-    ) && positive_image(a, M)
+    ) && positive_image(a, M) && definite_image(a, M)
 end
 
 function geodesic_rule_arg(f, a, M = nothing)

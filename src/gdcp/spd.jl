@@ -310,15 +310,21 @@ end
     affine_map(f, X, B, Ys)
 
 Affine map, i.e., `B + f(X, Y)` or `B + sum(f(X, Y) for Y in Ys)` for a function `f` where `f` is a positive linear operator.
+For `hadamard_product` the argument order is `affine_map(hadamard_product, X, Y, B)`.
 
-The gDCP rule (`Positive`, `GConvex`, `GIncreasing`), and the `logdet`/`log(tr(⋅))`
-compositions over it, apply only when every constant factor makes the map positive:
+The gDCP rule (`Positive`, `GConvex`, `GIncreasing`), and the `log(tr(⋅))`
+composition over it, apply only when every constant factor makes the map positive:
 `B` is a numeric positive semidefinite matrix (see `psd_constant`), `Y` is a
 numeric real matrix for `conjugation`, and the Hadamard factor `Y` is numeric
 positive semidefinite for `hadamard_product`. Then `X ↦ B + f(X, Y)` maps the SPD cone
-into the PSD cone and is geodesically convex in the Löwner order, and
-`logdet(B + f(X, Y))` is geodesically convex (Sra and Hosseini, "Conic geometric
-optimization on the manifold of positive definite matrices", SIAM J. Optim. 2015).
+into the PSD cone and is geodesically convex in the Löwner order.
+
+`logdet(B + f(X, Y))` is certified geodesically convex (Sra and Hosseini, "Conic
+geometric optimization on the manifold of positive definite matrices", SIAM J.
+Optim. 2015) only when the image is also positive definite for every SPD `X`: `B` is
+positive definite, or `Y` has full column rank for `conjugation`, or `Y` has a
+positive diagonal for `hadamard_product`.
+
 Otherwise, including for symbolic factors, the map provides no gDCP sign or
 curvature premise (see `hadamard_product`).
 
@@ -378,9 +384,10 @@ Hadamard product or element-wise multiplication of a symmetric positive definite
 
 The gDCP rule (`Positive`, `GConvex`, `GIncreasing`) applies only when `B` is a
 numeric positive semidefinite matrix (see `psd_constant`). Then `B ∘ X` is
-positive semidefinite (Schur product theorem), `X ↦ B ∘ X` is a positive linear map
-and hence geodesically convex in the Löwner order, and `logdet(B ∘ X)` is
-geodesically convex (Sra and Hosseini 2015). For an indefinite, non-symmetric or
+positive semidefinite (Schur product theorem), and `X ↦ B ∘ X` is a positive linear map
+and hence geodesically convex in the Löwner order. `logdet(B ∘ X)` is certified
+geodesically convex (Sra and Hosseini 2015) only when `B` also has a positive
+diagonal, which makes `B ∘ X` positive definite. For an indefinite, non-symmetric or
 symbolic `B` none of this holds: the product gets `AnySign` and `GUnknownCurvature`,
 and no geodesic curvature is derived for expressions containing it. Outer operations
 may still establish a sign independently, e.g. `abs(tr(hadamard_product(X, B)))` is
