@@ -332,14 +332,14 @@ function hasgcurvature(ex::Union{Symbolic, Num})
 end
 hasgcurvature(ex) = ex isa Real
 
-# A non-constant matrix that the walk calls `GLinear` on SPD is a positive
+# A structurally varying SPD point that the walk calls `GLinear` is a positive
 # combination of points, and `X ↦ X` is geodesically convex but not concave in
 # the Loewner order (`P # Q ⪯ (P + Q) / 2`). Scaling, summing and Euclidean
 # composition must see it as `GConvex`, so `-X` comes out `GConcave` and
 # `-X + Φ(X)` and `inv(X) - X` unknown.
 function loewner_gcurvature(ex, curv, M)
     curv == GLinear && M isa SymmetricPositiveDefinite && !isconstarg(ex) &&
-        (issym(ex) || iscall(ex)) && SymbolicUtils.symtype(ex) <: AbstractArray || return curv
+        isometric_point(ex, M) || return curv
     return GConvex
 end
 

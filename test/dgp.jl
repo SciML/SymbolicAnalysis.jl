@@ -231,9 +231,13 @@ anres = analyze(ex, M)
 # Witnesses use commuting endpoints, whose geodesic midpoint is the entrywise
 # geometric mean, so every value is exact in BigFloat.
 @testset "SPD scalar multiples, sum_log_eigmax and constant factors" begin
-    @variables X2[1:2, 1:2]
+    @variables X2[1:2, 1:2] v[1:2] w[1:2]
     M2 = SymmetricPositiveDefinite(2)
     gmid(P, Q) = Diagonal(sqrt.(diag(P) .* diag(Q)))
+
+    for ex in (v + w, -1.0 * v, -1.0 * v + w)
+        @test analyze(ex, M2).gcurvature == SymbolicAnalysis.GLinear
+    end
 
     # Σᵢ₌₁ᵏ f(log λᵢ) needs f convex and nondecreasing.
     P = Diagonal(exp.(big.([1 // 10, -41 // 10])))
