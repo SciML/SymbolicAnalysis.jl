@@ -482,10 +482,8 @@ function find_gcurvature(ex, M = nothing)
         elseif (f == schatten_norm || f == eigsummax) && iscall(args[1]) &&
                 operation(args[1]) == log && spd_point(arguments(args[1])[1], M) &&
                 consts_from(args, 2)
-            # `schatten_norm(log(X), p)` is only certified for literal p ≥ 1,
-            # matching the atom's own gDCP rule; p ≤ 0 must not get GConvex.
             if f == schatten_norm
-                pv = constval(args[2])
+                pv = length(args) == 1 ? 2 : constval(args[2])
                 (pv isa Integer && pv >= 1) || return GUnknownCurvature
             end
             return GConvex

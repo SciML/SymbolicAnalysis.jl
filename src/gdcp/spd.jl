@@ -204,9 +204,10 @@ add_gdcprule(eigsummax, SymmetricPositiveDefinite, Positive, GConvex, GIncreasin
 
 Schatten `p`-norm of a symmetric positive definite matrix `X`, equal to
 `norm(eigvals(X), p)`. On the SPD manifold the atom is geodesically convex
-and increasing when `p` is a literal integer `≥ 1` (any unitarily invariant
-norm is); otherwise its geodesic curvature is unknown. The value is always
-nonnegative.
+and nondecreasing for literal integer orders `p ≥ 0`. At `p = 0` it counts
+nonzero eigenvalues, so its value on `SPD(n)` is the constant `n`. For
+other orders, the analyzer reports unknown geodesic curvature. The value
+is always nonnegative.
 
 # Arguments
 
@@ -218,15 +219,17 @@ function schatten_norm(X::AbstractMatrix, p::Int = 2)
 end
 
 @register_symbolic schatten_norm(X::Matrix{Num}, p::Int)
-# Conservative registry entry: GUnknownCurvature / GAnyMono for every p.
-# Keeps `hasgdcprule` / dict-based gates (e.g. manifold checks) from KeyError.
-# The specialized method below refines to GConvex / GIncreasing only for a
-# literal integer p ≥ 1 (unitarily invariant norms on SPD).
+# Manifold checks use the registry before dispatching on the order.
 add_gdcprule(schatten_norm, SymmetricPositiveDefinite, Positive, GUnknownCurvature, GAnyMono)
+function gdcprule(::typeof(schatten_norm), X)
+    rule, _ = gdcprule(schatten_norm, X, 2)
+    return rule, (X,)
+end
+
 function gdcprule(::typeof(schatten_norm), X, p)
     pv = constval(p)
     args = (X, p)
-    if pv isa Integer && pv >= 1
+    if pv isa Integer && pv >= 0
         return makegrule(SymmetricPositiveDefinite, Positive, GConvex, (GIncreasing,)), args
     else
         return makegrule(

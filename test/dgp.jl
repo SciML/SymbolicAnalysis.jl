@@ -1,6 +1,7 @@
 using Manifolds, Symbolics, SymbolicAnalysis, LinearAlgebra
 using LinearAlgebra, PDMats
 using Symbolics: unwrap
+using SymbolicUtils: term
 using Test, Zygote, ForwardDiff
 using SymbolicAnalysis: propagate_sign, propagate_curvature, propagate_gcurvature
 
@@ -453,29 +454,33 @@ end
     @test result.gcurvature == SymbolicAnalysis.GConvex
 end
 
-# `schatten_norm(X, p)` is GConvex on SPD only for literal integer p ≥ 1.
 # For p = -1, A = diag(eᵘ, e⁻ᵘ) and B = diag(e⁻ᵘ, eᵘ) have geodesic midpoint
 # I, and the midpoint value 1/2 exceeds the chord 1/(2 cosh u).
 @testset "schatten_norm p-gate" begin
     @variables Xs[1:2, 1:2]
     Ms = SymmetricPositiveDefinite(2)
-    for p in (1, 2, 3)
+    for Xarg in (Xs, log(Xs))
+        ex = term(SymbolicAnalysis.schatten_norm, unwrap(Xarg); type = Real)
+        @test analyze(ex, Ms).gcurvature == SymbolicAnalysis.GConvex
+    end
+    for p in (0, 1, 2, 3)
         r = analyze(SymbolicAnalysis.schatten_norm(Xs, p), Ms)
         @test r.gcurvature == SymbolicAnalysis.GConvex
         @test r.sign == SymbolicAnalysis.Positive
     end
-    for p in (0, -1, -2)
+    for p in (-1, -2)
         r = analyze(SymbolicAnalysis.schatten_norm(Xs, p), Ms)
         @test r.gcurvature == SymbolicAnalysis.GUnknownCurvature
         @test r.sign == SymbolicAnalysis.Positive
     end
-    # Composed form used elsewhere in this file: p = 3 stays GConvex; p ≤ 0 must not.
     @test analyze(
         unwrap(sum(SymbolicAnalysis.schatten_norm(log(Xs), 3))), Ms
     ).gcurvature == SymbolicAnalysis.GConvex
-    @test analyze(
-        unwrap(sum(SymbolicAnalysis.schatten_norm(log(Xs), -1))), Ms
-    ).gcurvature == SymbolicAnalysis.GUnknownCurvature
+    for p in (0, -1)
+        @test analyze(
+            unwrap(sum(SymbolicAnalysis.schatten_norm(log(Xs), p))), Ms
+        ).gcurvature == SymbolicAnalysis.GUnknownCurvature
+    end
     let u = 1.2,
             A = Diagonal([exp(u), exp(-u)]),
             B = Diagonal([exp(-u), exp(u)]),
