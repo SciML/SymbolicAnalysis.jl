@@ -313,6 +313,14 @@ ws = Symbolics.scalarize(w)
 @test SymbolicAnalysis.analyze(unwrap(norm(w .^ 2, 1))).curvature ==
     SymbolicAnalysis.Convex
 
+@testset "Elementwise matrix squares" begin
+    @variables X[1:2, 1:2] Y[1:2, 1:2]
+    for e in ((X .^ 2) + (Y .^ 2), 3 * (X .^ 2), (X .^ 2) .^ 3)
+        r = SymbolicAnalysis.analyze(e)
+        @test (r.curvature, r.sign) == (SymbolicAnalysis.Convex, SymbolicAnalysis.Positive)
+    end
+end
+
 # A symbolic exponent has no fixed curvature law; it must degrade rather than throw
 # from the `isinteger` comparisons.
 @variables p

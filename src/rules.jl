@@ -406,6 +406,12 @@ function array_sign_kind(x)
     T = SymbolicUtils.symtype(x)
     T <: AbstractArray || return nothing
     T <: AbstractVector && return :entrywise
+    ctx = current_fold_ctx()
+    ctx === nothing && return _array_sign_kind(x)
+    return get!(() -> _array_sign_kind(x), ctx.array_sign_kinds, x)
+end
+
+function _array_sign_kind(x)
     (isconstarg(x) || _has_vardomain(x) || known_nonnegative(x)) && return :entrywise
     iscall(x) || return :unknown
     f = operation(x)

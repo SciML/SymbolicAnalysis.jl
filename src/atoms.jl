@@ -838,6 +838,8 @@ add_dcprule(min, (RealLine(), RealLine()), AnySign, Concave, Increasing)
 # Julia's `^(::Float64, ::Integer)` clamps the exponent to `Int64`, so an even
 # `BigInt`/`UInt64` exponent outside that range can evaluate as an odd power.
 _integer_power_runtime_exact(i) = typemin(Int64) <= i <= typemax(Int64)
+_positive_even_integer_power(i) =
+    i isa Real && isinteger(i) && _integer_power_runtime_exact(i) && iseven(i) && i > 0
 
 function power_rule(x, i)
     args = (x, i)
@@ -858,11 +860,11 @@ function power_rule(x, i)
     elseif iszero(i)
         # `x^0 == 1` for every real `x` in Julia, including `0^0`.
         return makerule(RealLine(), Positive, Affine, AnyMono), args
-    elseif isinteger(i) && !_integer_power_runtime_exact(i)
-        return unknown, args
-    elseif isinteger(i) && iseven(i) && i > 0
+    elseif _positive_even_integer_power(i)
         # Even positive powers are convex on all of R.
         return makerule(RealLine(), Positive, Convex, increasing_if_positive), args
+    elseif isinteger(i) && !_integer_power_runtime_exact(i)
+        return unknown, args
     elseif isinteger(i) && isodd(i) && i > 0
         # Odd powers are convex only on `[0, ∞)` but also exist for x < 0, so
         # the domain cannot be assumed; require an established-nonnegative base.
@@ -1065,13 +1067,23 @@ end
 # Elementwise `x ≥ 0`. A `Positive` sign proves this only for scalars: on a
 # matrix it can mean Loewner PSD (`inv(X)`/`X'` under
 # `SymmetricPositiveDefinite`), whose off-diagonal entries may be negative.
-function known_nonnegative(x)
+function known_nonnegative(x; strict_proof::Union{Nothing, Bool} = nothing)
+    ctx = current_fold_ctx()
+    ctx === nothing && return _known_nonnegative(x, strict_proof)
+    return get!(() -> _known_nonnegative(x, strict_proof), ctx.nonnegative, x)
+end
+
+function _known_nonnegative(x, strict_proof)
     _const_satisfies(x, >=(0)) && return true
     _is_real_scalar(x) && getsign(x) == Positive && return true
-    known_positive(x) && return true
+    (strict_proof === nothing ? known_positive(x) : strict_proof) && return true
     _vardomain_inside(x, HalfLine()) && return true
     iscall(x) && SymbolicUtils.symtype(x) <: AbstractArray{<:Real} || return false
     f, args = operation(x), arguments(x)
+    if f === broadcast && length(args) == 3 && constval(args[1]) === (^)
+        return SymbolicUtils.symtype(args[2]) <: Union{Real, AbstractArray{<:Real}} &&
+            _positive_even_integer_power(constval(args[3]))
+    end
     g = if f === broadcast && length(args) == 2
         constval(first(args))
     elseif f isa SymbolicUtils.Mapper && length(args) == 1
@@ -1086,6 +1098,12 @@ end
 # `perspective`, …) is derived only from constants, open-half-line domains and
 # operations that preserve it. This is elementwise for arrays.
 function known_positive(x)
+    ctx = current_fold_ctx()
+    ctx === nothing && return _known_positive(x)
+    return get!(() -> _known_positive(x), ctx.positive, x)
+end
+
+function _known_positive(x)
     x isa AbstractArray && return !isempty(x) && all(known_positive, x)
     x = unwrap(x)
     v = constval(x)
@@ -1121,7 +1139,7 @@ function _affine_nneg_shift_positive(args)
     for a in args
         if _const_satisfies(a, >(0)) || known_positive(a)
             saw_pos = true
-        elseif !known_nonnegative(a)
+        elseif !known_nonnegative(a; strict_proof = false)
             return false
         end
     end
