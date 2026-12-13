@@ -294,10 +294,11 @@ Note: `lorentz_transform` does not have specific geodesic curvature properties b
 
 The three quadratic atoms above — and the internal
 `SymbolicAnalysis.lorentz_nonhomogeneous_quadratic(A, b, c, p)` — certify
-`GConvex` only when every data argument is a constant whose entries are
-integers, rationals, or finite floats, checked exactly in rational arithmetic,
-and that constant satisfies the atom's condition. A free symbolic data
-argument, or constant data that fails or cannot be decided, gives
+`GConvex` only when their constant data satisfy the atom's conditions. The
+coefficient arrays must contain integers, rationals, or finite floats, which
+are checked in exact arithmetic. The additive offset `c` may be any finite
+real constant. A free symbolic data argument, or constant data whose
+condition fails or cannot be established, gives
 `GUnknownCurvature`. Writing `S = (A + Aᵀ)/2` with `d + 1` rows,
 `Ā = S[1:d, 1:d]`, `a = S[1:d, d + 1]` and `σ = S[d + 1, d + 1]`, the conditions
 are:
@@ -309,7 +310,7 @@ are:
 - `lorentz_homogeneous_diagonal(a, p)`: `a` has length at least 2 and
   `min(a[1:end-1]) + a[end] ≥ 0`.
 - `lorentz_nonhomogeneous_quadratic(A, b, c, p)`: `A` meets the quadratic
-  condition, `c` is a constant real, and `b` lies in the Lorentz cone:
+  condition, `c` is a finite real constant, and `b` lies in the Lorentz cone:
   `b[end] ≥ 0` and `‖b[1:end-1]‖² ≤ b[end]²`.
 - `lorentz_least_squares(X, y, p)`: `size(X, 1) == length(y)`, `A = XᵀX` meets
   the quadratic condition, and `b = -2Xᵀy` lies in the Lorentz cone.

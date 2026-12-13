@@ -9,6 +9,8 @@ using SymbolicAnalysis: getsign, hassign, getcurvature, hascurvature, getgcurvat
 using Symbolics
 using Test
 using AllocCheck
+using Manifolds: Lorentz, SymmetricPositiveDefinite
+using Random: MersenneTwister
 
 # Test that sign/curvature accessor functions don't allocate
 @testset "Allocation-free accessors" begin
@@ -90,4 +92,19 @@ end
     res = SymbolicAnalysis.analyze(ex)
     @test res.curvature == Convex
     @test (@allocated SymbolicAnalysis.analyze(ex)) < 8_000_000
+end
+
+@testset "Lorentz quadratic certification allocations" begin
+    d = 40
+    @variables p[1:(d + 1)]
+    X = randn(MersenneTwister(204), 4d, d + 1)
+    ex = SymbolicAnalysis.lorentz_least_squares(X, zeros(4d), p)
+    M = Lorentz(d)
+    analyze(ex, M)
+    @test (@allocated analyze(ex, M)) < 45_000_000
+
+    ex = SymbolicAnalysis.lorentz_homogeneous_quadratic(X' * X, p)
+    M = SymmetricPositiveDefinite(d)
+    analyze(ex, M)
+    @test (@allocated analyze(ex, M)) < 100_000
 end

@@ -150,10 +150,12 @@ analyze the substituted expression again.
 
 The Lorentz quadratic atoms (`lorentz_homogeneous_quadratic`,
 `lorentz_homogeneous_diagonal`, `lorentz_nonhomogeneous_quadratic` and
-`lorentz_least_squares`) are stricter: their data arguments must be constants
-with integer, rational, or finite float entries satisfying the atom's
-geodesic-convexity condition (see the Lorentz section of the atom
-documentation). Symbolic or unproved data gives `GUnknownCurvature`.
+`lorentz_least_squares`) require constant data satisfying their
+geodesic-convexity conditions (see the Lorentz section of the atom
+documentation). The coefficient arrays must contain integers, rationals,
+or finite floats. The additive offset of `lorentz_nonhomogeneous_quadratic`
+may be any finite real constant. Symbolic or unproved data gives
+`GUnknownCurvature`.
 
 # Throws
 

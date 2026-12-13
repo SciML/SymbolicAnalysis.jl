@@ -1,5 +1,6 @@
 using Manifolds, Symbolics, SymbolicAnalysis, LinearAlgebra
 using Test
+using Random: MersenneTwister
 using Symbolics: unwrap
 using SymbolicAnalysis: propagate_sign, propagate_curvature, propagate_gcurvature
 
@@ -216,4 +217,54 @@ end
         SymbolicAnalysis.GConvex
     @test gc(SymbolicAnalysis.lorentz_homogeneous_quadratic([1.0 0 0; 0 1 1; 0 1 1], p)) ==
         unknown
+end
+
+@testset "Lorentz quadratic certificates with constant data" begin
+    @variables p[1:3] c
+    M = Lorentz(2)
+    A, b = Matrix(1.0I(3)), zeros(3)
+    for (offset, expected) in (
+            (π, SymbolicAnalysis.GConvex), (ℯ, SymbolicAnalysis.GConvex),
+            (c, SymbolicAnalysis.GUnknownCurvature), (Inf, SymbolicAnalysis.GUnknownCurvature),
+        )
+        ex = SymbolicAnalysis.lorentz_nonhomogeneous_quadratic(A, b, offset, p)
+        @test analyze(ex, M).gcurvature == expected
+    end
+
+    for (A, expected) in (
+            ([0 0 0; 0 2 0; 0 0 0], SymbolicAnalysis.GConvex),
+            ([0 1 0; 1 0 0; 0 0 0], SymbolicAnalysis.GUnknownCurvature),
+            ([1 0 1; 0 1 1; 1 1 2], SymbolicAnalysis.GConvex),
+        )
+        ex = SymbolicAnalysis.lorentz_homogeneous_quadratic(A, p)
+        @test analyze(ex, M).gcurvature == expected
+    end
+
+    X = Matrix(Diagonal([1 // 2, 1 // 3, 1 // 5]))
+    for (y, expected) in (
+            ([-2 // 7, 0, -5 // 7], SymbolicAnalysis.GConvex),
+            ([-2 // 7, 0, -4 // 7], SymbolicAnalysis.GUnknownCurvature),
+        )
+        ex = SymbolicAnalysis.lorentz_least_squares(X, y, p)
+        @test analyze(ex, M).gcurvature == expected
+    end
+
+    d = 40
+    @variables q[1:(d + 1)]
+    X = randn(MersenneTwister(204), 4d, d + 1)
+    ex = SymbolicAnalysis.lorentz_least_squares(X, zeros(4d), q)
+    @test analyze(ex, Lorentz(d)).gcurvature == SymbolicAnalysis.GConvex
+    ex = SymbolicAnalysis.lorentz_homogeneous_quadratic(X' * X, q)
+    @test analyze(ex, SymmetricPositiveDefinite(d)).gcurvature == SymbolicAnalysis.GUnknownCurvature
+end
+
+@testset "Lorentz norm bound is independent of BigFloat precision" begin
+    @variables p[1:3]
+    A = [3.0 0 1; 0 3 1; 1 1 2]
+    ex = SymbolicAnalysis.lorentz_homogeneous_quadratic(A, p)
+    M = Lorentz(2)
+    @test analyze(ex, M).gcurvature == SymbolicAnalysis.GConvex
+    setprecision(BigFloat, 128) do
+        @test analyze(ex, M).gcurvature == SymbolicAnalysis.GConvex
+    end
 end
