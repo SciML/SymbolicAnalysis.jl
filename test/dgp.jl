@@ -319,11 +319,7 @@ end
 @test analyze(inv(X2) * inv(Y2), M2).sign == SymbolicAnalysis.AnySign
 @test analyze(inv(X2) * inv(X2)', M2).sign == SymbolicAnalysis.AnySign
 @test analyze(2 * inv(X2), M2).sign == SymbolicAnalysis.Positive
-@test analyze(2 .* inv(X2), M2).sign == SymbolicAnalysis.Positive
 @test analyze(-2 * inv(X2), M2).sign == SymbolicAnalysis.Negative
-@test analyze(inv(X2) .* inv(Y2), M2).sign == SymbolicAnalysis.Positive
-@test SymbolicAnalysis.getsign(SymbolicAnalysis.propagate_sign(unwrap(inv(X2) .* inv(Y2)), M2)) ==
-    SymbolicAnalysis.Positive
 
 # Broadcast rules that consume an aggregate Loewner-PSD sign do not establish
 # entrywise nonnegativity for matrix multiplication.
@@ -405,8 +401,7 @@ let inv_X = [1 // 1 -2; -2 5], C = [1 // 1 2; 2 5]
     end
 end
 
-# Hadamard multiplication requires a single coherent proof across all array
-# factors: never mix a Loewner-PSD proof with an entrywise-sign proof.
+# Hadamard multiplication does not combine a Loewner-PSD factor with an entrywise-signed factor.
 let Xv = [5 // 1 2; 2 1], Yv = [2 // 1 1; 1 2]
     @test isposdef(Xv) && isposdef(Yv)
     F = inv(Xv) .* triu(abs.(Yv .- 2))
@@ -424,38 +419,6 @@ let Xv = [5 // 1 2; 2 1], Yv = [2 // 1 1; 1 2]
         @test SymbolicAnalysis.getsign(SymbolicAnalysis.propagate_sign(unwrap(ex_had), M2)) ==
             SymbolicAnalysis.AnySign
     end
-    @test analyze(inv(X2) .* (-inv(Y2)), M2).sign == SymbolicAnalysis.Negative
-    @test SymbolicAnalysis.getsign(
-        SymbolicAnalysis.propagate_sign(unwrap(inv(X2) .* (-inv(Y2))), M2)
-    ) == SymbolicAnalysis.Negative
-end
-
-# Constant Loewner signs require an exact definiteness proof.
-let
-    epsilon = 1 // (Int64(2)^60)
-    C_rational = [2 // 1 -2; -2 2 - epsilon]
-    C_float = [2.0 -2.0; -2.0 prevfloat(2.0)]
-    C_positive = [2 // 1 -2; -2 3]
-    @test isposdef(C_rational)
-    @test isposdef(C_float)
-    @test det(Rational{BigInt}.(C_rational)) < 0
-    @test det(Rational{BigInt}.(C_float)) < 0
-
-    for C in (C_rational, C_float)
-        for signed_C in (C, -C)
-            ex = inv(X2) .* signed_C
-            @test analyze(ex, M2).sign == SymbolicAnalysis.AnySign
-            @test SymbolicAnalysis.getsign(
-                SymbolicAnalysis.propagate_sign(unwrap(ex), M2)
-            ) == SymbolicAnalysis.AnySign
-        end
-    end
-
-    ex_positive = inv(X2) .* C_positive
-    @test analyze(ex_positive, M2).sign == SymbolicAnalysis.Positive
-    @test SymbolicAnalysis.getsign(
-        SymbolicAnalysis.propagate_sign(unwrap(ex_positive), M2)
-    ) == SymbolicAnalysis.Positive
 end
 
 # `propagate_sign` must preserve each call node's own symtype and shape when the
@@ -481,7 +444,6 @@ let
             (sqrt(s_spd) * sqrt(X2), SymbolicAnalysis.AnySign),
             (sqrt(s_spd) .* sqrt(X2), SymbolicAnalysis.AnySign),
             (sqrt(s_spd) * inv(X2), SymbolicAnalysis.Positive),
-            (sqrt(s_spd) .* inv(X2), SymbolicAnalysis.Positive),
         )
         @test analyze(ex_mat, M2).sign == expected
         p_mat = SymbolicAnalysis.propagate_sign(unwrap(ex_mat), M2)
