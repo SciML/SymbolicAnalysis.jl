@@ -482,6 +482,10 @@ function find_gcurvature(ex, M = nothing)
         elseif (f == schatten_norm || f == eigsummax) && iscall(args[1]) &&
                 operation(args[1]) == log && spd_point(arguments(args[1])[1], M) &&
                 consts_from(args, 2)
+            if f == schatten_norm
+                pv = length(args) == 1 ? 2 : constval(args[2])
+                (pv isa Integer && pv >= 1) || return GUnknownCurvature
+            end
             return GConvex
         elseif f == sum_log_eigmax && hasdcprule(args[1])
             if dcprule(operation(args[1])) == Convex && spd_point(args[2], M) && consts_from(args, 3)
