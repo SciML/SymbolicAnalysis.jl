@@ -32,7 +32,14 @@ end
 mutable struct FoldCtx
     memo::IdDict{Any, NodeAnalysis}
     M::Union{AbstractManifold, Nothing}
+    positive::IdDict{Any, Bool}
+    nonnegative::IdDict{Any, Bool}
+    array_sign_kinds::IdDict{Any, Symbol}
 end
+
+FoldCtx(memo, M) = FoldCtx(
+    memo, M, IdDict{Any, Bool}(), IdDict{Any, Bool}(), IdDict{Any, Symbol}()
+)
 
 # Task-local key for the active fold. Must not be a process-global `Ref`: with
 # several threads one Euclidean `analyze` was observed reading another thread's

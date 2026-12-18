@@ -91,3 +91,20 @@ end
     @test res.curvature == Convex
     @test (@allocated SymbolicAnalysis.analyze(ex)) < 8_000_000
 end
+
+@testset "Nested matrix sum allocation scaling" begin
+    @variables X[1:2, 1:2, 1:17]
+    bytes = map((8, 16)) do depth
+        e = abs.(X[:, :, 1])
+        for j in 2:(depth + 1)
+            e = e .+ abs.(X[:, :, j])
+        end
+        ex = sum(e)
+        r = SymbolicAnalysis.analyze(ex)
+        @test (r.curvature, r.sign) == (Convex, AnySign)
+        return minimum(1:3) do _
+            @allocated SymbolicAnalysis.analyze(ex)
+        end
+    end
+    @test bytes[2] < 8 * bytes[1]
+end
