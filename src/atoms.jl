@@ -1254,7 +1254,7 @@ function dcprule(::typeof(broadcast), f, x...)
         mono = s == Negative ? Decreasing : s == Positive ? Increasing : AnyMono
         return makerule(
                 array_domain(RealLine()),
-                entrywise_mul_sign(x),
+                broadcast_mul_sign(x),
                 mul_curvature(x; elementwise = true),
                 mono
             ),
