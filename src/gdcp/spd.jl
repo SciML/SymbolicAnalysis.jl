@@ -202,7 +202,12 @@ add_gdcprule(eigsummax, SymmetricPositiveDefinite, Positive, GConvex, GIncreasin
 """
     schatten_norm(X, p=2)
 
-Schatten norm of a symmetric positive definite matrix `X`.
+Schatten `p`-norm of a symmetric positive definite matrix `X`, equal to
+`norm(eigvals(X), p)`. On the SPD manifold the atom is geodesically convex
+and nondecreasing for literal integer orders `p ≥ 0`. At `p = 0` it counts
+nonzero eigenvalues, so its value on `SPD(n)` is the constant `n`. For
+other orders, the analyzer reports unknown geodesic curvature. The value
+is always nonnegative.
 
 # Arguments
 
@@ -214,7 +219,25 @@ function schatten_norm(X::AbstractMatrix, p::Int = 2)
 end
 
 @register_symbolic schatten_norm(X::Matrix{Num}, p::Int)
-add_gdcprule(schatten_norm, SymmetricPositiveDefinite, Positive, GConvex, GIncreasing)
+# Manifold checks use the registry before dispatching on the order.
+add_gdcprule(schatten_norm, SymmetricPositiveDefinite, Positive, GUnknownCurvature, GAnyMono)
+function gdcprule(::typeof(schatten_norm), X)
+    rule, _ = gdcprule(schatten_norm, X, 2)
+    return rule, (X,)
+end
+
+function gdcprule(::typeof(schatten_norm), X, p)
+    pv = constval(p)
+    args = (X, p)
+    if pv isa Integer && pv >= 0
+        return makegrule(SymmetricPositiveDefinite, Positive, GConvex, (GIncreasing,)), args
+    else
+        return makegrule(
+                SymmetricPositiveDefinite, Positive, GUnknownCurvature, (GAnyMono,)
+            ),
+            args
+    end
+end
 
 """
     sum_log_eigmax(X, k)
