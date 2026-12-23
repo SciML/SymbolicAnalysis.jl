@@ -455,11 +455,15 @@ function find_gcurvature(ex, M = nothing)
     if iscall(ex)
         f, args = operation(ex), arguments(ex)
         atom_dims_ok(f, args) || return GUnknownCurvature
+        rule_applies = gdcp_rule_applies(f, M)
+        if rule_applies && !lorentz_data_ok(f, args)
+            return GUnknownCurvature
+        end
         knowngcurv = false
         f_curvature = GUnknownCurvature
         f_monotonicity = (GAnyMono,)
 
-        if gdcp_rule_applies(f, M) && !any(iscall, args) && all(a -> bare_arg_ok(a, M), args)
+        if rule_applies && !any(iscall, args) && all(a -> bare_arg_ok(a, M), args)
             rule, args = gdcprule(f, args...)
             f_curvature = rule.gcurvature
             f_monotonicity = rule.gmonotonicity
@@ -500,7 +504,7 @@ function find_gcurvature(ex, M = nothing)
             else
                 return GUnknownCurvature
             end
-        elseif gdcp_rule_applies(f, M) && any(iscall, args) &&
+        elseif rule_applies && any(iscall, args) &&
                 all(a -> iscall(a) ? geodesic_rule_arg(f, a, M) : bare_arg_ok(a, M), args)
             rule, args = gdcprule(f, args...)
             f_curvature = rule.gcurvature
@@ -583,6 +587,7 @@ function find_gcurvature(ex, M = nothing)
     elseif hasfield(typeof(ex), :val) && haskey(gdcprules_dict, operation(ex.val))
         f, args = operation(ex.val), arguments(ex.val)
         gdcp_rule_applies(f, M) || return GLinear
+        lorentz_data_ok(f, args) || return GUnknownCurvature
         rule, args = gdcprule(f, args...)
         return rule.gcurvature
     else

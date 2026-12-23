@@ -275,6 +275,135 @@ function lorentz_least_squares(X::AbstractMatrix, y::AbstractVector, p::Symbolic
 end
 add_gdcprule(lorentz_least_squares, Manifolds.Lorentz, Positive, GConvex, AnyMono)
 
+# Exact checks of the atoms' geodesic-convexity conditions on constant data, used
+# by the symbolic rules. Data that is not a finite real constant fails them.
+exact_real(x) = x isa Union{Integer, Rational, AbstractFloat} && isfinite(x) ?
+    Rational{BigInt}(x) : nothing
+
+function exact_data(a)
+    isconstarg(a) || return nothing
+    v = constval(a)
+    if v isa AbstractArray
+        w = map(y -> exact_real(constval(y)), v)
+        return any(isnothing, w) ? nothing : Array{Rational{BigInt}}(w)
+    end
+    return exact_real(v)
+end
+
+# A rational `r ≥ sqrt(s)` for rational `s ≥ 0`.
+function sqrt_upper(s::Rational{BigInt})
+    scale = big(1) << 256
+    scaled = numerator(s) * scale^2
+    den = denominator(s)
+    q = isqrt(fld(scaled, den))
+    return (q^2 * den == scaled ? q : q + 1) // scale
+end
+
+function clear_denominators(A)
+    scale = foldl(lcm, (denominator(a) for a in A); init = big(1))
+    return map(a -> numerator(a) * div(scale, denominator(a)), A)
+end
+
+function lorentz_gram(X)
+    n = size(X, 2)
+    gram = Matrix{BigInt}(undef, n, n)
+    for j in 1:n, i in j:n
+        gram[i, j] = gram[j, i] = dot(view(X, :, i), view(X, :, j))
+    end
+    return gram
+end
+
+function lorentz_integer_semidefinite!(A, strict)
+    n = size(A, 1)
+    order = collect(1:n)
+    previous = big(1)
+    for k in 1:n
+        pivot_index = k
+        for l in k:n
+            i = order[l]
+            A[i, i] < 0 && return false
+            if A[i, i] > A[order[pivot_index], order[pivot_index]]
+                pivot_index = l
+            end
+        end
+        order[k], order[pivot_index] = order[pivot_index], order[k]
+        p = order[k]
+        pivot = A[p, p]
+        if iszero(pivot)
+            return !strict && all(iszero(A[order[i], order[j]]) for i in k:n for j in k:i)
+        end
+
+        # The Bareiss update keeps the Schur complements scaled by positive pivots.
+        for l in (k + 1):n
+            j = order[l]
+            for m in l:n
+                i = order[m]
+                value = div(pivot * A[i, j] - A[i, p] * A[j, p], previous)
+                A[i, j] = A[j, i] = value
+            end
+        end
+        previous = pivot
+    end
+    return true
+end
+
+function lorentz_integer_posdef!(A)
+    bits = ndigits(maximum(abs, A); base = 2)
+    if bits > 24
+        scale = big(1) << (bits - 24)
+        # A / scale - lower is positive semidefinite by diagonal dominance.
+        lower = fld.(A, scale) - (size(A, 1) - 1) * I
+        lorentz_integer_semidefinite!(lower, true) && return true
+    end
+    return lorentz_integer_semidefinite!(A, true)
+end
+
+# The conditions of `lorentz_homogeneous_quadratic` for the symmetric part of `A`:
+# `a = 0` and `Ā + σI ⪰ 0`, or `Ā + (σ - 2‖a‖)I ≻ 0`.
+function lorentz_quadratic_ok(A)
+    (A isa AbstractMatrix && size(A, 1) == size(A, 2) && size(A, 1) >= 2) || return false
+    B = A isa AbstractMatrix{BigInt} ? A : clear_denominators(A)
+    S = B + transpose(B)
+    d = size(S, 1) - 1
+    Abar, avec, sigma = S[1:d, 1:d], S[1:d, d + 1], S[d + 1, d + 1]
+    shifted = Abar + sigma * I
+    if all(iszero, avec)
+        return lorentz_integer_semidefinite!(shifted, false)
+    end
+    shift = 2 * sqrt_upper(dot(avec, avec) // 1)
+    shifted = denominator(shift) * shifted - numerator(shift) * I
+    return lorentz_integer_posdef!(shifted)
+end
+
+lorentz_cone_ok(b) = b isa AbstractVector && !isempty(b) && b[end] >= 0 &&
+    sum(abs2, b[1:(end - 1)]; init = zero(eltype(b))) <= b[end]^2
+
+# Whether the data of a Lorentz quadratic atom are constants satisfying the atom's
+# geodesic-convexity condition; `true` for every other function.
+function lorentz_data_ok(f, args)
+    if f === lorentz_homogeneous_quadratic
+        return lorentz_quadratic_ok(exact_data(args[1]))
+    elseif f === lorentz_homogeneous_diagonal
+        a = exact_data(args[1])
+        return a isa AbstractVector && length(a) >= 2 &&
+            minimum(a[1:(end - 1)]) + a[end] >= 0
+    elseif f === lorentz_nonhomogeneous_quadratic
+        c = constval(args[3])
+        (c isa Real && isfinite(c)) || return false
+        return lorentz_quadratic_ok(exact_data(args[1])) &&
+            lorentz_cone_ok(exact_data(args[2]))
+    elseif f === lorentz_least_squares
+        X, y = exact_data(args[1]), exact_data(args[2])
+        (X isa AbstractMatrix && y isa AbstractVector && size(X, 1) == length(y)) ||
+            return false
+        Xint, yint = clear_denominators(X), clear_denominators(y)
+        # The Gram matrix and cone vector each carry a positive scale that cancels.
+        return lorentz_quadratic_ok(lorentz_gram(Xint)) &&
+            lorentz_cone_ok(-(transpose(Xint) * yint))
+    end
+    return true
+end
+
 """
     lorentz_transform(O, p) -> AbstractVector
 
