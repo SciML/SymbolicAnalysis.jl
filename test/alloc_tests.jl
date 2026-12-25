@@ -7,6 +7,9 @@ using SymbolicAnalysis: getsign, hassign, getcurvature, hascurvature, getgcurvat
     Curvature, Convex, Concave, Affine, UnknownCurvature,
     GCurvature, GConvex, GConcave, GLinear, GUnknownCurvature
 using Symbolics
+using Manifolds
+using LinearAlgebra
+using Random
 using Test
 using AllocCheck
 
@@ -90,4 +93,39 @@ end
     res = SymbolicAnalysis.analyze(ex)
     @test res.curvature == Convex
     @test (@allocated SymbolicAnalysis.analyze(ex)) < 8_000_000
+
+    # Dense 40x40 constant in a Loewner Hadamard product must not trigger
+    # unbounded exact rational elimination (~76.7 MB in the unguarded attempt).
+    Random.seed!(42)
+    A40 = randn(40, 40)
+    C40 = A40 * A40' + I
+    @variables X40[1:40, 1:40]
+    M40 = SymmetricPositiveDefinite(40)
+    ex40 = inv(X40) .* C40
+    @test SymbolicAnalysis.analyze(ex40, M40).sign == AnySign
+    SymbolicAnalysis.analyze(ex40, M40)
+    @test (@allocated SymbolicAnalysis.analyze(ex40, M40)) < 250_000
+
+    # Shared Loewner DAG must be proven once per subexpression identity (linear,
+    # not exponential, allocation growth when doubling levels).
+    @variables LX[1:2, 1:2] LY[1:2, 1:2]
+    M2 = SymmetricPositiveDefinite(2)
+    function build_loewner_dag(levels)
+        a = inv(LX)
+        b = inv(LY)
+        for _ in 1:levels
+            a, b = a .+ b, b .+ a
+        end
+        return Symbolics.unwrap(a .* inv(LX))
+    end
+    ex20 = build_loewner_dag(20)
+    ex40_dag = build_loewner_dag(40)
+    @test SymbolicAnalysis.analyze_fold(ex20, M2).sign == Positive
+    @test SymbolicAnalysis.analyze_fold(ex40_dag, M2).sign == Positive
+    SymbolicAnalysis.analyze_fold(ex20, M2)
+    SymbolicAnalysis.analyze_fold(ex40_dag, M2)
+    alloc20 = @allocated SymbolicAnalysis.analyze_fold(ex20, M2)
+    alloc40 = @allocated SymbolicAnalysis.analyze_fold(ex40_dag, M2)
+    @test alloc20 < 1_000_000
+    @test alloc40 < 3 * alloc20
 end
