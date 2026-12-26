@@ -267,6 +267,9 @@ linear map, which may have either sign, so the affine case is `AnyMono`.
 geodesic convexity certificate requires a literal integer `p ≥ 1` because
 eigenvalues of `log(X)` can vanish.
 
+For `sum_log_eigmax(f, X, k)`, the geodesic convexity certificate requires
+`identity` or a callback with a registered convex, nondecreasing rule on the real line.
+
 These signs and curvatures hold at a point of the manifold, so they apply only when
 the atom's matrix argument provably is one: the variable `X` itself, or `X` passed
 through `inv`, `adjoint`, `transpose`, a positive scalar multiple, or `conjugation` by
