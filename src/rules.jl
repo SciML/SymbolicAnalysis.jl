@@ -142,10 +142,6 @@ function semidefinite_domain()
     return CustomDomain{AbstractArray{<:Any, 2}}(isposdef) #not semi so needs to change
 end
 
-function negsemidefinite_domain()
-    return CustomDomain{AbstractArray{<:Any, 2}}(isposdef ∘ -) #not semi so needs to change
-end
-
 """
     definite_domain()
 
