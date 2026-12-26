@@ -189,23 +189,21 @@ export analyze
 
 @setup_workload begin
     @compile_workload begin
-        @variables x y
-        y_with_domain = setmetadata(
-            y, VarDomain, DomainSets.HalfLine{Number, :open}()
-        )
-
-        ex1 = exp(y_with_domain) - log(y_with_domain) |> unwrap
-        analyze(ex1)
-
-        ex2 = abs(x)^2 + abs(x)^3 |> unwrap
-        analyze(ex2)
-
-        ex3 = 2 * abs(x) - 1 |> unwrap
-        analyze(ex3)
+        @variables y
+        y_with_domain = setmetadata(y, VarDomain, HalfLine{Number, :open}())
+        analyze(exp(y_with_domain) - log(y_with_domain))
 
         @variables z[1:3]
-        ex4 = exp.(z) |> unwrap
-        analyze(ex4)
+        analyze(exp.(z))
+
+        @variables X[1:5, 1:5]
+        spd = SymmetricPositiveDefinite(5)
+        A = Matrix{Float64}(I, 5, 5)
+        spd_objective = Manifolds.distance(spd, A, X)^2 +
+            Manifolds.distance(spd, 2A, X)^2
+        analyze(spd_objective, spd)
+        lorentz = Lorentz(2)
+        analyze(Manifolds.distance(lorentz, [0.0, 0.0, 1.0], z), lorentz)
     end
 end
 
