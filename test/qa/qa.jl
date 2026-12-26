@@ -34,3 +34,5 @@ run_qa(
     aqua_kwargs = (; piracies = (; treat_as_own = SYMBOLIC_OWN)),
     jet_kwargs = (; target_modules = (SymbolicAnalysis,), mode = :typo),
 )
+
+JET.@test_opt target_modules = (SA,) SA.fold_lookup(:x)
