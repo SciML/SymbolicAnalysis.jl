@@ -564,3 +564,155 @@ end
         @test f(γ) > (f(A) + f(B)) / 2
     end
 end
+
+@register_symbolic _loewner_probe_atom(A::AbstractMatrix)::Matrix{Real}
+_loewner_probe_atom(A::AbstractMatrix) = (z = exp(A[1, 2] - A[2, 1]); [1 z; z 1])
+SymbolicAnalysis.add_dcprule(
+    _loewner_probe_atom,
+    SymbolicAnalysis.array_domain(Symbolics.DomainSets.RealLine(), 2),
+    SymbolicAnalysis.Positive,
+    SymbolicAnalysis.UnknownCurvature,
+    SymbolicAnalysis.AnyMono
+)
+SymbolicAnalysis.add_gdcprule(
+    _loewner_probe_atom,
+    SymmetricPositiveDefinite,
+    SymbolicAnalysis.Positive,
+    SymbolicAnalysis.GUnknownCurvature,
+    SymbolicAnalysis.GAnyMono
+)
+
+@testset "Loewner Hadamard sign certification" begin
+    @variables X2[1:2, 1:2] Y2[1:2, 1:2] Z2[1:2, 1:2]
+    M2 = SymmetricPositiveDefinite(2)
+    Positive = SymbolicAnalysis.Positive
+    Negative = SymbolicAnalysis.Negative
+    AnySign = SymbolicAnalysis.AnySign
+
+    bcast(a, b) = term(broadcast, *, unwrap(a), unwrap(b); type = Matrix{Real}, shape = [1:2, 1:2])
+
+    # Coherent Loewner (Schur product theorem) and scalar scaling.
+    for (ex, want) in (
+            (inv(X2) .* inv(Y2), Positive),
+            (inv(X2) .* (-inv(Y2)), Negative),
+            ((-inv(X2)) .* (-inv(Y2)), Positive),
+            (2 .* inv(X2), Positive),
+            (-2 .* inv(X2), Negative),
+            (sqrt(tr(X2)) .* inv(Y2), Positive),
+            (inv(X2) .* (inv(Y2) .* inv(Z2)), Positive),
+            (inv(X2) .* (inv(Y2) .+ inv(Z2)), Positive),
+            (inv(X2) .* (inv(Y2) - inv(Z2)), AnySign),
+            (inv(X2) .* (inv(Y2) * inv(Z2)), AnySign),
+            (NaN .* inv(X2), AnySign),
+            (Inf .* inv(X2), AnySign),
+            (inv(X2) ./ 0, AnySign),
+            # Never mix Loewner-PSD and entrywise-signed factors.
+            (inv(X2) .* exp.(Y2), AnySign),
+            (inv(X2) .* (-exp.(Y2)), AnySign),
+            (inv(X2) .* triu(abs.(Y2 .- 2)), AnySign),
+            # Coherent entrywise products stay certifiable.
+            ((-2 .* exp.(X2)) .* (-3 .* exp.(Y2)), Positive),
+            ((-2 .* exp.(X2)) .* exp.(Y2), Negative),
+            # Non-square constant factor cannot preserve Loewner order.
+            (inv(X2) .* [1 2], AnySign),
+        )
+        @test analyze(ex, M2).sign == want
+        @test SymbolicAnalysis.getsign(propagate_sign(unwrap(ex), M2)) == want
+    end
+
+    # SPD-only manifold gate: no certificate without SPD manifold.
+    @test analyze(inv(X2) .* inv(Y2)).sign == AnySign
+    @test analyze(inv(X2) .* inv(Y2), Lorentz(2)).sign == AnySign
+    # Vector GDCP output (`diag`) is not a square Loewner matrix.
+    diag_X2 = term(diag, unwrap(X2); type = Vector{Real}, shape = [1:2])
+    diag_Y2 = term(diag, unwrap(Y2); type = Vector{Real}, shape = [1:2])
+    @test analyze(term(broadcast, *, diag_X2, diag_Y2; type = Vector{Real}, shape = [1:2]), M2).sign ==
+        AnySign
+    # Square matrix GDCP output (`conjugation`) certifies via `analyze`.
+    conj_X2 = unwrap(SymbolicAnalysis.conjugation(inv(X2), [1 0; 0 -1]))
+    @test analyze(bcast(conj_X2, inv(Y2)), M2).sign == Positive
+
+    # Definite/negdefinite VarDomain leaves certify without manifold context.
+    Xd = Symbolics.wrap(
+        SymbolicUtils.setmetadata(
+            unwrap(X2), SymbolicAnalysis.VarDomain, SymbolicAnalysis.definite_domain()
+        )
+    )
+    Yd = Symbolics.wrap(
+        SymbolicUtils.setmetadata(
+            unwrap(Y2), SymbolicAnalysis.VarDomain, SymbolicAnalysis.definite_domain()
+        )
+    )
+    Xn = Symbolics.wrap(
+        SymbolicUtils.setmetadata(
+            unwrap(X2), SymbolicAnalysis.VarDomain, SymbolicAnalysis.negdefinite_domain()
+        )
+    )
+    for (ex, want) in (
+            (Xd .* Yd, Positive),
+            (Xd .* Xn, Negative),
+            (Xn .* Xn, Positive),
+            (Xd .* (-Yd), Negative),
+        )
+        @test analyze(ex).sign == want
+        @test SymbolicAnalysis.getsign(propagate_sign(unwrap(ex))) == want
+    end
+
+    # Constraint 1: unsigned and typemin signed weights must never wrap on negation.
+    let inv_X = [1 -2; -2 5], C_u8 = UInt8[1 2; 2 1]
+        @test det(inv_X .* C_u8) == -11
+    end
+    for (C, want) in (
+            (UInt8[1 2; 2 1], AnySign),
+            (UInt8[2 1; 1 2], Positive),
+            (Int8[-128 0; 0 -128], Negative),
+            (Int8[-128 1; 1 -128], Negative),
+            (Bool[true false; false true], Positive),
+            ([2 // 1 -2; -2 2 - 1 // (Int64(2)^60)], AnySign),
+            ([2.0 -2.0; -2.0 prevfloat(2.0)], AnySign),
+            (-[2.0 -2.0; -2.0 prevfloat(2.0)], AnySign),
+            ([2 // 1 -2; -2 3], Positive),
+            (-[2 // 1 -2; -2 3], Negative),
+            ([1 2; 2 5], Positive),
+            ([1 100; 100 1], AnySign),
+            ([0 0; 0 0], Positive),
+            ([0 1; 1 0], AnySign),
+            (ones(2, 2), Positive),
+            (-ones(2, 2), Negative),
+        )
+        ex = inv(X2) .* C
+        @test analyze(ex, M2).sign == want
+        @test SymbolicAnalysis.getsign(propagate_sign(unwrap(ex), M2)) == want
+    end
+
+    # Constraint 2: Euclidean rule sign must never be reused as a Loewner certificate.
+    let Xv = [5 // 1 2; 2 1], Yv = Matrix{Float64}(I, 2, 2)
+        P = inv(Xv) .* _loewner_probe_atom(Yv + [0 1; 0 0])
+        @test det(P) ≈ 5 - 4 * exp(2)
+        @test det(P) < 0
+    end
+    ex_off = bcast(inv(X2), _loewner_probe_atom(Y2 + [0 1; 0 0]))
+    ex_on = bcast(inv(X2), _loewner_probe_atom(Y2))
+    @test analyze(ex_off, M2).sign == AnySign
+    @test SymbolicAnalysis.getsign(propagate_sign(unwrap(ex_off), M2)) == AnySign
+    @test analyze(ex_on, M2).sign == Positive
+    @test SymbolicAnalysis.getsign(propagate_sign(unwrap(ex_on), M2)) == Positive
+
+    # Constraint 3: large dense constants degrade to AnySign; structured constants stay certifiable.
+    Random.seed!(42)
+    A40 = randn(40, 40)
+    C40 = A40 * A40' + I
+    @variables X40[1:40, 1:40]
+    M40 = SymmetricPositiveDefinite(40)
+    @test analyze(inv(X40) .* C40, M40).sign == AnySign
+    @test analyze(inv(X40) .* Diagonal(fill(2.0, 40)), M40).sign == Positive
+    @test analyze(inv(X40) .* Matrix(1.0I, 40, 40), M40).sign == Positive
+
+    # Constraint 4: budget exhaustion degrades soundly to AnySign.
+    a = inv(X2)
+    b = inv(Y2)
+    for _ in 1:600
+        a, b = a .+ b, b .+ a
+    end
+    @test SymbolicAnalysis.analyze_fold(unwrap(a .* inv(X2)), M2).sign == AnySign
+end

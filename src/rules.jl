@@ -449,6 +449,317 @@ function mul_sign(args)
     return isodd(neg_count) ? Negative : Positive
 end
 
+# Bounded work limits for Loewner-order sign certification of Hadamard products.
+# Exceeding any limit degrades soundly to `AnySign`.
+const LOEWNER_PROOF_BUDGET = 1024
+const LOEWNER_CONST_STRUCT_MAX_DIM = 256
+const LOEWNER_CONST_EXACT_MAX_DIM = 8
+const LOEWNER_CONST_MAX_BITS = 512
+
+mutable struct _LoewnerCtx
+    M::Union{AbstractManifold, Nothing}
+    memo::IdDict{Any, Sign}
+    budget::Int
+end
+
+_LoewnerCtx(M::Union{AbstractManifold, Nothing}) =
+    _LoewnerCtx(M, IdDict{Any, Sign}(), LOEWNER_PROOF_BUDGET)
+
+function _get_loewner_ctx(M)
+    fctx = current_fold_ctx()
+    if fctx !== nothing
+        lctx = fctx.loewner_ctx
+        if lctx === nothing || lctx.M !== M
+            lctx = _LoewnerCtx(M)
+            fctx.loewner_ctx = lctx
+        end
+        return lctx
+    end
+    return _LoewnerCtx(M)
+end
+
+@inline function _is_nonscalar_array(x)
+    x isa AbstractArray && return ndims(x) > 0
+    u = unwrap(x)
+    v = constval(u)
+    v isa Number && return false
+    v isa AbstractArray && return ndims(v) > 0
+    T = SymbolicUtils.symtype(u)
+    # Check symtype before shape: registered matrix atoms on Symbolics v7 can
+    # carry `symtype = Matrix{Real}` with an empty `shape = UnitRange{Int}[]`.
+    T <: AbstractArray && return !(T <: AbstractArray{<:Any, 0})
+    is_array_expr(u) || return false
+    sh = SymbolicUtils.shape(u)
+    return !(sh isa AbstractVector && isempty(sh))
+end
+
+@inline function _scalar_factor_sign(arg)::Sign
+    v = constval(arg)
+    v isa Real && return isfinite(v) ? getsign(v) : AnySign
+    v isa Number && return AnySign
+    return getsign(arg)
+end
+
+@inline _is_exact_real(y) =
+    y isa Union{Integer, Rational, AbstractFloat} && isfinite(y)
+
+@inline function _exact_real_to_rational(y, max_bits::Int)
+    _is_exact_real(y) || return nothing
+    if y isa AbstractFloat && !iszero(y)
+        abs(Base.exponent(y)) <= max_bits || return nothing
+    end
+    q = Rational{BigInt}(y)
+    _rational_bits_ok(q, max_bits) || return nothing
+    return q
+end
+
+function _loewner_domain_sign(dom)::Sign
+    if dom isa CustomDomain
+        dom.in === isposdef && return Positive
+        if dom.in isa ComposedFunction && dom.in.outer === isposdef &&
+                dom.in.inner === (-)
+            return Negative
+        end
+    end
+    return AnySign
+end
+
+# Exact, bounded Loewner sign of a constant square real symmetric matrix.
+# Never negates in the source element type (avoiding unsigned wraparound such
+# as `-UInt8[1 2; 2 1]` and signed `typemin` overflow): negation happens only
+# after converting to `Rational{BigInt}`.
+function _loewner_const_sign(v, ctx::_LoewnerCtx)::Sign
+    v isa AbstractMatrix || return AnySign
+    n = size(v, 1)
+    (n == size(v, 2) && 0 < n <= LOEWNER_CONST_STRUCT_MAX_DIM) || return AnySign
+    ctx.budget <= 0 && return AnySign
+    ctx.budget -= 1
+
+    # Check diagonal signs first (O(n), zero allocations): rejects mixed-sign
+    # diagonals and non-real/non-finite entries immediately, and determines
+    # whether only Positive or only Negative is even possible.
+    has_pos = false
+    has_neg = false
+    for i in 1:n
+        d = constval(v[i, i])
+        _is_exact_real(d) || return AnySign
+        if d > 0
+            has_pos = true
+        elseif d < 0
+            has_neg = true
+        end
+        (has_pos && has_neg) && return AnySign
+    end
+
+    if n == 1
+        return has_neg ? Negative : Positive
+    end
+
+    # Diagonal matrix fast path (exact, zero BigInt allocations, any n up to
+    # LOEWNER_CONST_STRUCT_MAX_DIM). `v isa Diagonal` is O(n); general matrices
+    # exit on the first nonzero off-diagonal entry.
+    if v isa Diagonal
+        return has_neg ? Negative : Positive
+    end
+
+    is_diag = true
+    for j in 1:n, i in 1:n
+        i == j && continue
+        e = constval(v[i, j])
+        if !(_is_exact_real(e) && iszero(e))
+            is_diag = false
+            break
+        end
+    end
+    if is_diag
+        return has_neg ? Negative : Positive
+    end
+    # A symmetric PSD/NSD matrix with an all-zero diagonal must be identically zero.
+    (!has_pos && !has_neg) && return AnySign
+
+    # Rank-1 constant matrix `c * ones(n, n)` fast path (exact, zero BigInt allocs).
+    c0 = constval(v[1, 1])
+    if _is_exact_real(c0)
+        all_eq = true
+        for j in 1:n, i in 1:n
+            e = constval(v[i, j])
+            if !(_is_exact_real(e) && e == c0)
+                all_eq = false
+                break
+            end
+        end
+        all_eq && return has_neg ? Negative : Positive
+    end
+
+    # Exact Rational{BigInt} LDLᵀ fallback, strictly bounded in dimension,
+    # work budget, and rational bit length.
+    n <= LOEWNER_CONST_EXACT_MAX_DIM || return AnySign
+    cost = n * n * n
+    ctx.budget >= cost || return AnySign
+    ctx.budget -= cost
+
+    negate = has_neg
+    A = Matrix{Rational{BigInt}}(undef, n, n)
+    for j in 1:n
+        for i in 1:j
+            aij = _exact_real_to_rational(constval(v[i, j]), LOEWNER_CONST_MAX_BITS)
+            aij === nothing && return AnySign
+            if i < j
+                aji = _exact_real_to_rational(constval(v[j, i]), LOEWNER_CONST_MAX_BITS)
+                (aji === nothing || aij != aji) && return AnySign
+            end
+            A[i, j] = negate ? -aij : aij
+        end
+    end
+    return _is_psd_rational!(A; max_bits = LOEWNER_CONST_MAX_BITS) ?
+        (negate ? Negative : Positive) : AnySign
+end
+
+# Only SPD-manifold geodesic rules that return a square matrix can supply a
+# Loewner sign. Vectors (e.g. `diag(X)`) and reductions (e.g. `sum(X; dims=1)`)
+# are excluded, and Euclidean/Lorentz rules are never consulted.
+function _is_loewner_gdcp_result(u, f, M)::Bool
+    M isa SymmetricPositiveDefinite || return false
+    (f === LinearAlgebra.diag || f === sum) && return false
+    SymbolicUtils.symtype(u) <: AbstractMatrix || return false
+    sh = SymbolicUtils.shape(u)
+    if sh isa AbstractVector && !isempty(sh)
+        length(sh) == 2 || return false
+        length(sh[1]) == length(sh[2]) || return false
+    end
+    return true
+end
+
+function _loewner_add_sign(args, ctx::_LoewnerCtx)::Sign
+    isempty(args) && return AnySign
+    s = _loewner_sign(args[1], ctx)
+    s == AnySign && return AnySign
+    for i in 2:length(args)
+        _loewner_sign(args[i], ctx) == s || return AnySign
+    end
+    return s
+end
+
+function _loewner_mul_sign(args, ctx::_LoewnerCtx; elementwise::Bool)::Sign
+    neg_count = 0
+    array_count = 0
+    for arg in args
+        if _is_nonscalar_array(arg)
+            array_count += 1
+            (!elementwise && array_count > 1) && return AnySign
+            s = _loewner_sign(arg, ctx)
+            s == AnySign && return AnySign
+            s == Negative && (neg_count += 1)
+        else
+            s = _scalar_factor_sign(arg)
+            s == AnySign && return AnySign
+            s == Negative && (neg_count += 1)
+        end
+    end
+    array_count == 0 && return AnySign
+    return isodd(neg_count) ? Negative : Positive
+end
+
+function _loewner_sub_sign(args, ctx::_LoewnerCtx)::Sign
+    if length(args) == 1
+        s = _loewner_sign(args[1], ctx)
+        return s == Positive ? Negative : s == Negative ? Positive : AnySign
+    elseif length(args) == 2
+        s1 = _loewner_sign(args[1], ctx)
+        s1 == AnySign && return AnySign
+        s2 = _loewner_sign(args[2], ctx)
+        return s2 == (s1 == Positive ? Negative : Positive) ? s1 : AnySign
+    end
+    return AnySign
+end
+
+function _loewner_div_sign(num, den, ctx::_LoewnerCtx)::Sign
+    (_is_nonscalar_array(num) && !_is_nonscalar_array(den)) || return AnySign
+    dv = constval(den)
+    dv isa Real && iszero(dv) && return AnySign
+    s1 = _loewner_sign(num, ctx)
+    s1 == AnySign && return AnySign
+    s2 = _scalar_factor_sign(den)
+    s2 == AnySign && return AnySign
+    return s1 == s2 ? Positive : Negative
+end
+
+function _loewner_sign(x, ctx::_LoewnerCtx)::Sign
+    x isa Real && !(x isa Num) && return AnySign
+    if x isa AbstractArray
+        return _loewner_const_sign(x, ctx)
+    end
+    u = unwrap(x)
+    hit = get(ctx.memo, u, nothing)
+    hit !== nothing && return hit
+    if ctx.budget <= 0
+        return AnySign
+    end
+    ctx.budget -= 1
+    res = _loewner_sign_uncached(u, ctx)
+    ctx.memo[u] = res
+    return res
+end
+
+function _loewner_sign_uncached(u, ctx::_LoewnerCtx)::Sign
+    v = constval(u)
+    v isa Number && return AnySign
+    v isa AbstractArray && return _loewner_const_sign(v, ctx)
+    _is_nonscalar_array(u) || return AnySign
+    if issym(u)
+        return _has_vardomain(u) ? _loewner_domain_sign(getmetadata(u, VarDomain)) : AnySign
+    elseif iscall(u)
+        f = operation(u)
+        args = arguments(u)
+        if f === (+)
+            return _loewner_add_sign(args, ctx)
+        elseif f === (-)
+            return _loewner_sub_sign(args, ctx)
+        elseif f === adjoint || f === transpose
+            return isempty(args) ? AnySign : _loewner_sign(args[1], ctx)
+        elseif f === (*)
+            return _loewner_mul_sign(args, ctx; elementwise = false)
+        elseif f === kron
+            return _loewner_mul_sign(args, ctx; elementwise = true)
+        elseif f === (/) && length(args) == 2
+            return _loewner_div_sign(args[1], args[2], ctx)
+        elseif f === broadcast && !isempty(args)
+            bf = constval(args[1])
+            bargs = @view args[2:end]
+            bf === (+) && return _loewner_add_sign(bargs, ctx)
+            bf === (-) && return _loewner_sub_sign(bargs, ctx)
+            bf === (*) && return _loewner_mul_sign(bargs, ctx; elementwise = true)
+            bf === (/) && length(bargs) == 2 &&
+                return _loewner_div_sign(bargs[1], bargs[2], ctx)
+            return AnySign
+        elseif f === vec || f === reshape || f === tril || f === triu ||
+                f === diag || f === diagm || f === cumsum || f === diff ||
+                f === hcat || f === vcat || f === SymbolicUtils.array_literal ||
+                f === Base.getindex || f isa SymbolicUtils.Mapper
+            return AnySign
+        elseif ctx.M isa SymmetricPositiveDefinite &&
+                gdcp_rule_applies(f, ctx.M) &&
+                gdcp_args_on_manifold(args, ctx.M) &&
+                _is_loewner_gdcp_result(u, f, ctx.M)
+            # Read the verified geodesic rule's sign directly rather than
+            # `getsign(u)`, which may hold a Euclidean rule's sign.
+            s = gdcprule(f, args...)[1].sign
+            return s isa Sign ? s : AnySign
+        end
+    end
+    return AnySign
+end
+
+# Sign of a Hadamard (broadcast `*`) product: prefer a coherent entrywise proof,
+# otherwise attempt a coherent, bounded Loewner-semidefinite proof via the Schur
+# product theorem. Never mix entrywise and Loewner factors.
+function broadcast_mul_sign(args, M = nothing)::Sign
+    s_ew = entrywise_mul_sign(args)
+    s_ew != AnySign && return s_ew
+    ctx = _get_loewner_ctx(M)
+    return _loewner_mul_sign(args, ctx; elementwise = true)
+end
+
 # Sign of a single node whose children have already been annotated by the
 # bottom-up walk. Mirrors the priority the old rule chain established through
 # successive overwrites: `*`/`+` aggregation wins over a GDCP rule, which wins
@@ -471,6 +782,9 @@ function node_sign(ex, M = nothing)
             return mul_sign(arguments(ex))
         elseif f === (+)
             return add_sign(arguments(ex))
+        elseif f === broadcast && !isempty(arguments(ex)) &&
+                constval(arguments(ex)[1]) === (*)
+            return broadcast_mul_sign(@view(arguments(ex)[2:end]), M)
         elseif usegdcp && gdcp_rule_applies(f, M) &&
                 gdcp_args_on_manifold(arguments(ex), M)
             return gdcprule(f, arguments(ex)...)[1].sign

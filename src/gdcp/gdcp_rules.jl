@@ -161,6 +161,64 @@ function symmetric_const(x)
     return v isa AbstractMatrix && ishermitian(v)
 end
 
+@inline function _rational_bits_ok(q::Rational{BigInt}, max_bits::Int)::Bool
+    return ndigits(numerator(q); base = 2) <= max_bits &&
+        ndigits(denominator(q); base = 2) <= max_bits
+end
+
+# Exact pivoted LDLᵀ PSD test for a symmetric `Rational{BigInt}` matrix stored
+# in the upper triangle of `A` (mutated in place). When `max_bits` is finite,
+# returns `false` if intermediate rational entries exceed the bit budget.
+function _is_psd_rational!(A::Matrix{Rational{BigInt}}; max_bits::Int = typemax(Int))::Bool
+    n = size(A, 1)
+    check_bits = max_bits != typemax(Int)
+    for k in 1:n
+        max_diag = A[k, k]
+        max_diag < 0 && return false
+        piv = k
+        for i in (k + 1):n
+            d = A[i, i]
+            d < 0 && return false
+            if d > max_diag
+                max_diag = d
+                piv = i
+            end
+        end
+        # A PSD matrix with a zero diagonal entry has a zero row/column there.
+        if iszero(max_diag)
+            for i in k:n, j in i:n
+                iszero(A[i, j]) || return false
+            end
+            return true
+        end
+        if piv != k
+            # Swap active rows/cols k and piv in the upper triangle of k:n.
+            A[k, k], A[piv, piv] = A[piv, piv], A[k, k]
+            for i in (k + 1):(piv - 1)
+                A[k, i], A[i, piv] = A[i, piv], A[k, i]
+            end
+            for j in (piv + 1):n
+                A[k, j], A[piv, j] = A[piv, j], A[k, j]
+            end
+        end
+        p = A[k, k]
+        for i in (k + 1):n
+            aki = A[k, i]
+            iszero(aki) && continue
+            factor = aki / p
+            check_bits && !_rational_bits_ok(factor, max_bits) && return false
+            for j in i:n
+                akj = A[k, j]
+                iszero(akj) && continue
+                val = A[i, j] - factor * akj
+                check_bits && !_rational_bits_ok(val, max_bits) && return false
+                A[i, j] = val
+            end
+        end
+    end
+    return true
+end
+
 # Exact test: every finite float is a rational, so converting to
 # `Rational{BigInt}` and running a pivoted LDLᵀ decides PSD without rounding.
 function psd_const(x)
@@ -170,18 +228,7 @@ function psd_const(x)
     all(y -> y isa Union{Integer, Rational, AbstractFloat} && isfinite(y), v) || return false
     A = Matrix{Rational{BigInt}}(v)
     A == transpose(A) || return false
-    while !isempty(A)
-        d = diag(A)
-        any(<(0), d) && return false
-        k = argmax(d)
-        p = A[k, k]
-        # A PSD matrix with a zero diagonal entry has a zero row there.
-        iszero(p) && return iszero(A)
-        r = [1:(k - 1); (k + 1):size(A, 1)]
-        a = A[r, k]
-        A = A[r, r] - a * transpose(a) / p
-    end
-    return true
+    return _is_psd_rational!(A)
 end
 
 function nonsingular_const(x)

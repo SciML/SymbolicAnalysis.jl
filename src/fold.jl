@@ -32,7 +32,11 @@ end
 mutable struct FoldCtx
     memo::IdDict{Any, NodeAnalysis}
     M::Union{AbstractManifold, Nothing}
+    loewner_ctx::Union{Nothing, _LoewnerCtx}
 end
+
+FoldCtx(memo::IdDict{Any, NodeAnalysis}, M::Union{AbstractManifold, Nothing}) =
+    FoldCtx(memo, M, nothing)
 
 # Task-local key for the active fold. Must not be a process-global `Ref`: with
 # several threads one Euclidean `analyze` was observed reading another thread's
@@ -128,7 +132,7 @@ Read-only memoized fold of `ex`. `ex` must already be unwrapped and canonized
 when called from [`analyze`](@ref).
 """
 function analyze_fold(ex, M::Union{AbstractManifold, Nothing} = nothing)
-    ctx = FoldCtx(IdDict{Any, NodeAnalysis}(), M)
+    ctx = FoldCtx(IdDict{Any, NodeAnalysis}(), M, nothing)
     return with_fold_ctx(ctx) do
         analyze_node!(ex, ctx)
     end
