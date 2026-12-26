@@ -332,16 +332,9 @@ function hasgcurvature(ex::Union{Symbolic, Num})
 end
 hasgcurvature(ex) = ex isa Real
 
-# A structurally varying SPD point that the walk calls `GLinear` is a positive
-# combination of points, and `X ↦ X` is geodesically convex but not concave in
-# the Loewner order (`P # Q ⪯ (P + Q) / 2`). Scaling, summing and Euclidean
-# composition must see it as `GConvex`, so `-X` comes out `GConcave` and
-# `-X + Φ(X)` and `inv(X) - X` unknown.
-function loewner_gcurvature(ex, curv, M)
-    curv == GLinear && M isa SymmetricPositiveDefinite && !isconstarg(ex) &&
-        isometric_point(ex, M) || return curv
-    return GConvex
-end
+# SPD geodesics lie below their chords in the Loewner order.
+loewner_gcurvature(ex, M, curv = find_gcurvature(ex, M)) =
+    curv == GLinear && M isa SymmetricPositiveDefinite && !isconstarg(ex) && isometric_point(ex, M) ? GConvex : curv
 
 function mul_gcurvature(args, M = nothing)
     # Avoid allocations by not using findall
@@ -365,7 +358,8 @@ function mul_gcurvature(args, M = nothing)
     if non_constant_expr !== nothing
         curv = find_gcurvature(non_constant_expr, M)
         return if constant_prod < 0
-            curv = loewner_gcurvature(non_constant_expr, curv, M)
+            # flip
+            curv = loewner_gcurvature(non_constant_expr, M, curv)
             curv == GConvex ? GConcave : curv == GConcave ? GConvex : curv
         else
             curv
@@ -379,7 +373,7 @@ function add_gcurvature(args, M = nothing)
     has_gconvex = false
     has_gconcave = false
     for arg in args
-        curv = loewner_gcurvature(arg, find_gcurvature(arg, M), M)
+        curv = loewner_gcurvature(arg, M)
         if curv == GLinear
             continue
         elseif curv == GConvex
@@ -439,19 +433,8 @@ function logdet_gconvex_arg(a, M = nothing)
     ) && positive_image(a, M)
 end
 
-# `sum_log_eigmax(f, X, k) = Σᵢ₌₁ᵏ f(log λᵢ(X))` is geodesically convex when `f`
-# is convex and nondecreasing on ℝ: `log λ(P #ₜ Q)` is majorized by
-# `(1 - t) log λ(P) + t log λ(Q)`, and the top-`k` sum of such an `f` is convex
-# and Schur-convex. Without monotonicity it fails: `f = abs`, `k = 1` between
-# `diag(e^0.1, e^-4.1)` and `diag(e^-4.1, e^0.1)` gives 2 at the midpoint
-# `e^-2 I` against a chord of 0.1.
-function convex_nondecreasing(f)
-    f === identity && return true
-    f isa Function && haskey(dcprules_dict, f) || return false
-    return any(dcprules_dict[f]) do rule
-        rule.domain isa RealLine && rule.curvature in (Convex, Affine) &&
-            rule.monotonicity == (Increasing,)
-    end
+convex_nondecreasing(f) = f === identity || any(get(dcprules_dict, f, ())) do rule
+    rule.domain isa RealLine && rule.curvature in (Convex, Affine) && rule.monotonicity == (Increasing,)
 end
 
 function geodesic_rule_arg(f, a, M = nothing)
@@ -487,10 +470,8 @@ function find_gcurvature(ex, M = nothing)
         f_curvature = GUnknownCurvature
         f_monotonicity = (GAnyMono,)
 
-        if f === sum_log_eigmax && length(args) == 3
-            return convex_nondecreasing(constval(args[1])) && spd_point(args[2], M) &&
-                consts_from(args, 3) ? GConvex : GUnknownCurvature
-        elseif gdcp_rule_applies(f, M) && !any(iscall, args) && all(a -> bare_arg_ok(a, M), args)
+        spectral_outer = f === sum_log_eigmax && length(args) == 3
+        if !spectral_outer && gdcp_rule_applies(f, M) && !any(iscall, args) && all(a -> bare_arg_ok(a, M), args)
             rule, args = gdcprule(f, args...)
             f_curvature = rule.gcurvature
             f_monotonicity = rule.gmonotonicity
@@ -518,6 +499,12 @@ function find_gcurvature(ex, M = nothing)
                 (pv isa Integer && pv >= 1) || return GUnknownCurvature
             end
             return GConvex
+        elseif spectral_outer
+            if convex_nondecreasing(constval(args[1])) && spd_point(args[2], M) && consts_from(args, 3)
+                return GConvex
+            else
+                return GUnknownCurvature
+            end
         elseif f == affine_map
             if (args[1] == tr || args[1] == conjugation || args[1] == diag) &&
                     spd_point(args[2], M) && consts_from(args, 3)
@@ -554,15 +541,13 @@ function find_gcurvature(ex, M = nothing)
 
         if f_curvature == Convex || f_curvature == Affine
             if all(enumerate(args)) do (i, arg)
-                    arg_curv = find_gcurvature(arg, M)
+                    arg_curv = loewner_gcurvature(arg, M)
                     m = get_arg_property(f_monotonicity, i, args)
                     # @show arg
                     if arg_curv == GConvex
                         m == Increasing
                     elseif arg_curv == GConcave
                         m == Decreasing
-                    elseif loewner_gcurvature(arg, arg_curv, M) == GConvex
-                        m == Increasing
                     else
                         arg_curv == GLinear
                     end
@@ -573,13 +558,11 @@ function find_gcurvature(ex, M = nothing)
             end
         elseif f_curvature == Concave
             if all(enumerate(args)) do (i, arg)
-                    arg_curv = find_gcurvature(arg, M)
+                    arg_curv = loewner_gcurvature(arg, M)
                     m = f_monotonicity[i]
                     if arg_curv == GConcave
                         m == Increasing
                     elseif arg_curv == GConvex
-                        m == Decreasing
-                    elseif loewner_gcurvature(arg, arg_curv, M) == GConvex
                         m == Decreasing
                     else
                         arg_curv == GLinear

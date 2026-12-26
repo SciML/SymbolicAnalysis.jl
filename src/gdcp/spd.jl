@@ -246,6 +246,9 @@ end
 Sum of the log of the maximum eigenvalues of a symmetric positive definite matrix `X`. If a function `f` is provided,
 the sum is over `f` applied to the log of the eigenvalues.
 
+For the callback overload, the analyzer certifies geodesic convexity for
+`identity` or a callback with a registered convex, nondecreasing rule on the real line.
+
 # Arguments
 
     - `f::Function`: A function.
