@@ -173,10 +173,6 @@ function definite_domain()
     return CustomDomain{AbstractArray{<:Any, 2}}(isposdef)
 end
 
-function negdefinite_domain()
-    return CustomDomain{AbstractArray{<:Any, 2}}(isposdef ∘ -)
-end
-
 function function_domain()
     return CustomDomain{Function}(x -> typeassert(x, Function))
 end
