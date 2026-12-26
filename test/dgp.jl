@@ -1,5 +1,4 @@
 using Manifolds, Symbolics, SymbolicAnalysis, LinearAlgebra
-using LinearAlgebra, PDMats
 using Symbolics: unwrap
 using SymbolicUtils: term
 using Test, Zygote, ForwardDiff
