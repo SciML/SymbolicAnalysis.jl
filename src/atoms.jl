@@ -1105,7 +1105,7 @@ function mirrored_literal(args)
     return all(isequal(el[i + (j - 1) * n], el[j + (i - 1) * n]) for i in 1:n, j in 1:n)
 end
 
-# Exact LDLᵀ: `[5.0 11; 11 24.2]` passes float `isposdef` but has det -2⁻⁴⁸.
+# Exact: `[5.0 11; 11 24.2]` passes float `isposdef` but has det -2⁻⁴⁸.
 pd_constant(B) = exact_semidefinite(B, true)
 
 function exact_semidefinite(B, strict::Bool)
@@ -1113,17 +1113,30 @@ function exact_semidefinite(B, strict::Bool)
     Bv = map(constval, constval(B))
     all(x -> x isa Union{Integer, Rational, AbstractFloat}, Bv) || return false
     size(Bv, 1) == size(Bv, 2) || return false
-    A = Matrix{Rational{BigInt}}(Bv)
-    A == transpose(A) || return false
-    while !isempty(A)
-        d = diag(A)
-        any(<(0), d) && return false
-        k = argmax(d)
-        p = A[k, k]
-        iszero(p) && return !strict && iszero(A)
-        r = [1:(k - 1); (k + 1):size(A, 1)]
-        a = A[r, k]
-        A = A[r, r] - a * transpose(a) / p
+    Q = Matrix{Rational{BigInt}}(Bv)
+    Q == transpose(Q) || return false
+    scale = mapreduce(denominator, lcm, Q; init = big(1))
+    A = map(q -> numerator(q) * div(scale, denominator(q)), Q)
+    return bareiss_semidefinite!(A, strict)
+end
+
+# Fraction-free (Bareiss) elimination with diagonal pivoting of a symmetric integer
+# matrix, which is overwritten. Every `div` is exact and every pivot is positive, so
+# the remaining entries have the signs of the Schur complement.
+function bareiss_semidefinite!(A::Matrix{BigInt}, strict::Bool)
+    rest = collect(axes(A, 1))
+    previous = big(1)
+    while !isempty(rest)
+        any(i -> A[i, i] < 0, rest) && return false
+        j = findfirst(i -> A[i, i] > 0, rest)
+        # A PSD matrix with a zero diagonal entry has a zero row there.
+        j === nothing && return !strict && all(iszero, view(A, rest, rest))
+        k = popat!(rest, j)
+        pivot = A[k, k]
+        for (m, c) in pairs(rest), r in view(rest, m:length(rest))
+            A[r, c] = A[c, r] = div(pivot * A[r, c] - A[r, k] * A[k, c], previous)
+        end
+        previous = pivot
     end
     return true
 end

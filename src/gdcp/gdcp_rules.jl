@@ -161,28 +161,7 @@ function symmetric_const(x)
     return v isa AbstractMatrix && ishermitian(v)
 end
 
-# Exact test: every finite float is a rational, so converting to
-# `Rational{BigInt}` and running a pivoted LDLᵀ decides PSD without rounding.
-function psd_const(x)
-    isconstarg(x) || return false
-    v = map(constval, constval(x))
-    v isa AbstractMatrix && size(v, 1) == size(v, 2) || return false
-    all(y -> y isa Union{Integer, Rational, AbstractFloat} && isfinite(y), v) || return false
-    A = Matrix{Rational{BigInt}}(v)
-    A == transpose(A) || return false
-    while !isempty(A)
-        d = diag(A)
-        any(<(0), d) && return false
-        k = argmax(d)
-        p = A[k, k]
-        # A PSD matrix with a zero diagonal entry has a zero row there.
-        iszero(p) && return iszero(A)
-        r = [1:(k - 1); (k + 1):size(A, 1)]
-        a = A[r, k]
-        A = A[r, r] - a * transpose(a) / p
-    end
-    return true
-end
+psd_const(x) = exact_semidefinite(x, false)
 
 function nonsingular_const(x)
     isconstarg(x) || return false

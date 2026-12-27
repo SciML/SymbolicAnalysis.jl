@@ -444,6 +444,34 @@ end
     @test !SymbolicAnalysis.psd_const([Inf 0.0; 0.0 1.0])
     @test SymbolicAnalysis.psd_const([1 0; 0 0])
 
+    # Against the principal-minor criteria, over every symmetric 3×3 matrix with
+    # entries in -1:2 (definite, singular, indefinite and zero-pivot cases).
+    minor(A, i) = det(Rational{BigInt}.(A[i, i]))
+    mismatches = count(Iterators.product(ntuple(_ -> -1:2, 6)...)) do (a, b, c, d, e, f)
+        A = [a b c; b d e; c e f]
+        psd = all(>=(0), (minor(A, i) for i in ([1], [2], [3], [1, 2], [1, 3], [2, 3], 1:3)))
+        pd = all(>(0), (minor(A, 1:k) for k in 1:3))
+        SymbolicAnalysis.psd_const(A) != psd || SymbolicAnalysis.pd_constant(A) != pd
+    end
+    @test mismatches == 0
+
+    for T in (Float16, Float32, Float64, BigFloat, Rational{Int}, Int, BigInt)
+        @test SymbolicAnalysis.pd_constant(T[2 1; 1 2])
+        @test !SymbolicAnalysis.pd_constant(T[1 1; 1 1])
+        @test SymbolicAnalysis.psd_const(T[1 1; 1 1])
+        @test !SymbolicAnalysis.psd_const(T[1 2; 2 1])
+        @test !SymbolicAnalysis.psd_const(T[1 1; 0 1])
+        @test !SymbolicAnalysis.psd_const(T[1 0 0; 0 1 0])
+    end
+    @test SymbolicAnalysis.pd_constant(Bool[1 0; 0 1])
+    @test SymbolicAnalysis.pd_constant([1 // 3 1 // 7; 1 // 7 1 // 11])
+    @test SymbolicAnalysis.pd_constant([floatmax() 0.0; 0.0 nextfloat(0.0)])
+    @test !SymbolicAnalysis.psd_const([nextfloat(0.0) 1.0; 1.0 floatmax() / 2^60])
+    for x in (NaN, Inf, -Inf, 1 // 0)
+        @test !SymbolicAnalysis.psd_const([x 0; 0 1])
+        @test !SymbolicAnalysis.pd_constant([x 0; 0 1])
+    end
+
     # Curvature, like sign, needs each symbolic argument to be a point of `M`.
     @variables Y3[1:3, 1:3] p3[1:3]
     for (ex, M) in [
