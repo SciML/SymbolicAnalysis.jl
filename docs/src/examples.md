@@ -87,3 +87,22 @@ result = analyze(ex, M)
 ```
 
 This example shows that a nonnegative combination of Lorentz distance functions is geodesically convex on the Lorentz manifold.
+
+The [Lorentz quadratic conditions](@ref "DGCP Atoms (Lorentz Model)") depend
+on the coefficients. A zero cross block admits the exact boundary
+`σ = -λ_min(Ā)`. Free symbolic coefficients and constant coefficients that
+violate the condition both give `GUnknownCurvature`.
+
+```@example lorentz1
+@variables A[1:3, 1:3]
+boundary = lorentz_homogeneous_quadratic([1 0 0; 0 1 0; 0 0 -1], p)
+symbolic = lorentz_homogeneous_quadratic(A, p)
+invalid = lorentz_homogeneous_diagonal([1, 1, -3], p)
+curvatures = map(ex -> analyze(ex, M).gcurvature, (boundary, symbolic, invalid))
+@assert curvatures == (
+    SymbolicAnalysis.GConvex,
+    SymbolicAnalysis.GUnknownCurvature,
+    SymbolicAnalysis.GUnknownCurvature,
+)
+curvatures
+```

@@ -292,8 +292,13 @@ function exact_data(a)
     isconstarg(a) || return nothing
     v = constval(a)
     if v isa AbstractArray
-        w = map(y -> exact_real(constval(y)), v)
-        return any(isnothing, w) ? nothing : Array{Rational{BigInt}}(w)
+        result = Array{Rational{BigInt}}(undef, size(v))
+        for (i, entry) in enumerate(v)
+            value = exact_real(constval(entry))
+            value === nothing && return nothing
+            result[i] = value
+        end
+        return result
     end
     return exact_real(v)
 end
@@ -321,49 +326,55 @@ function lorentz_gram(X)
     return gram
 end
 
-function lorentz_integer_semidefinite!(A, strict)
+function lorentz_lower_posdef(A)
     n = size(A, 1)
-    order = collect(1:n)
-    previous = big(1)
-    for k in 1:n
-        pivot_index = k
-        for l in k:n
-            i = order[l]
-            A[i, i] < 0 && return false
-            if A[i, i] > A[order[pivot_index], order[pivot_index]]
-                pivot_index = l
-            end
+    limit = Int64(1) << 30
+    n <= limit ÷ 2 || return false
+    bits = ndigits(maximum(abs, A); base = 2)
+    scale = big(1) << max(0, bits - 29)
+    # Rounding down each entry and shifting the diagonal gives a lower
+    # matrix in semidefinite order by diagonal dominance of the difference.
+    lower = map(a -> Int64(fld(a, scale)), A)
+    if scale > 1
+        for i in 1:n
+            lower[i, i] -= n - 1
         end
-        order[k], order[pivot_index] = order[pivot_index], order[k]
-        p = order[k]
-        pivot = A[p, p]
-        if iszero(pivot)
-            return !strict && all(iszero(A[order[i], order[j]]) for i in k:n for j in k:i)
-        end
+    end
 
-        # The Bareiss update keeps the Schur complements scaled by positive pivots.
-        for l in (k + 1):n
-            j = order[l]
-            for m in l:n
-                i = order[m]
-                value = div(pivot * A[i, j] - A[i, p] * A[j, p], previous)
-                A[i, j] = A[j, i] = value
-            end
+    for k in 1:n
+        pivot = lower[k, k]
+        pivot > 0 || return false
+        # Apply the same lower bound to each Schur complement. The entry
+        # limit keeps products and updates within Int64 at the next step.
+        for j in (k + 1):n, i in j:n
+            value = lower[i, j] - cld(lower[i, k] * lower[j, k], pivot)
+            i == j && (value -= n - k - 1)
+            -limit <= value <= limit || return false
+            lower[i, j] = value
         end
-        previous = pivot
     end
     return true
 end
 
-function lorentz_integer_posdef!(A)
-    bits = ndigits(maximum(abs, A); base = 2)
-    if bits > 24
-        scale = big(1) << (bits - 24)
-        # A / scale - lower is positive semidefinite by diagonal dominance.
-        lower = fld.(A, scale) - (size(A, 1) - 1) * I
-        lorentz_integer_semidefinite!(lower, true) && return true
-    end
-    return lorentz_integer_semidefinite!(A, true)
+function lorentz_gram_posdef(X)
+    input_bits = ndigits(maximum(abs, X); base = 2)
+    bits = min(24, input_bits)
+    entry_bound = big(1) << bits
+    size(X, 1) * entry_bound^2 <= typemax(Int64) || return false
+    shift = input_bits - bits
+    Z = map(x -> Int64(x >> shift), X)
+    gram = transpose(Z) * Z
+    d = size(X, 2) - 1
+    squared_norm = sum(abs2, BigInt.(view(gram, 1:d, d + 1)))
+    norm_upper = isqrt(squared_norm)
+    norm_upper += norm_upper^2 < squared_norm
+
+    # For X / 2^shift = Z + E, |Eᵢⱼ| < 1. Bound the Gram error by
+    # 2‖Z‖F‖E‖F + ‖E‖F², then allow for both blocks and twice the cross norm.
+    error = iszero(shift) ? big(0) : length(X) * (2entry_bound + 1)
+    lower = BigInt.(view(gram, 1:d, 1:d)) +
+        (BigInt(gram[end, end]) - 2norm_upper - 4error) * I
+    return lorentz_lower_posdef(lower)
 end
 
 # The conditions of `lorentz_homogeneous_quadratic` for the symmetric part of `A`:
@@ -376,11 +387,11 @@ function lorentz_quadratic_ok(A)
     Abar, avec, sigma = S[1:d, 1:d], S[1:d, d + 1], S[d + 1, d + 1]
     shifted = Abar + sigma * I
     if all(iszero, avec)
-        return lorentz_integer_semidefinite!(shifted, false)
+        return lorentz_lower_posdef(shifted) || bareiss_semidefinite!(shifted, false)
     end
     shift = 2 * sqrt_upper(dot(avec, avec) // 1)
     shifted = denominator(shift) * shifted - numerator(shift) * I
-    return lorentz_integer_posdef!(shifted)
+    return lorentz_lower_posdef(shifted) || bareiss_semidefinite!(shifted, true)
 end
 
 lorentz_cone_ok(b) = b isa AbstractVector && !isempty(b) && b[end] >= 0 &&
@@ -402,12 +413,20 @@ function lorentz_data_ok(f, args)
             lorentz_cone_ok(exact_data(args[2]))
     elseif f === lorentz_least_squares
         X, y = exact_data(args[1]), exact_data(args[2])
-        (X isa AbstractMatrix && y isa AbstractVector && size(X, 1) == length(y)) ||
+        (
+            X isa AbstractMatrix && y isa AbstractVector && size(X, 1) == length(y) &&
+                size(X, 2) >= 2
+        ) ||
             return false
-        Xint, yint = clear_denominators(X), clear_denominators(y)
+        Xint = clear_denominators(X)
         # The Gram matrix and cone vector each carry a positive scale that cancels.
-        return lorentz_quadratic_ok(lorentz_gram(Xint)) &&
-            lorentz_cone_ok(-(transpose(Xint) * yint))
+        (all(iszero, y) || lorentz_cone_ok(-(transpose(Xint) * clear_denominators(y)))) ||
+            return false
+        time = view(Xint, :, size(Xint, 2))
+        # With zero cross products the spatial Gram block and time diagonal
+        # already give a positive semidefinite shifted matrix.
+        all(j -> iszero(dot(view(Xint, :, j), time)), 1:(size(Xint, 2) - 1)) && return true
+        return lorentz_gram_posdef(Xint) || lorentz_quadratic_ok(lorentz_gram(Xint))
     end
     return true
 end

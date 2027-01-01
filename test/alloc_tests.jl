@@ -108,3 +108,25 @@ end
     analyze(ex, M)
     @test (@allocated analyze(ex, M)) < 100_000
 end
+
+@testset "Dense Lorentz certification allocations" begin
+    for d in (80, 160)
+        @variables p[1:(d + 1)]
+        M = Lorentz(d)
+        X = randn(MersenneTwister(204), 4d, d + 1)
+        ex = lorentz_least_squares(X, zeros(4d), p)
+        @test analyze(ex, M).gcurvature == GConvex
+        @test (@allocated analyze(ex, M)) < (d == 80 ? 120_000_000 : 160_000_000)
+
+        if d == 80
+            block = [X[:, 1:d] zeros(4d); zeros(1, d) 1.0]
+            ex = lorentz_least_squares(block, zeros(4d + 1), p)
+            @test analyze(ex, M).gcurvature == GConvex
+            @test (@allocated analyze(ex, M)) < 50_000_000
+
+            ex = lorentz_homogeneous_quadratic(block' * block, p)
+            @test analyze(ex, M).gcurvature == GConvex
+            @test (@allocated analyze(ex, M)) < 50_000_000
+        end
+    end
+end

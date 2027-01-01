@@ -313,8 +313,8 @@ are:
 
 - `lorentz_homogeneous_quadratic(A, p)`: `A` is a square matrix of size at
   least 2 and either `a = 0` with `Ā + σI ⪰ 0`, or `Ā + (σ - 2‖a‖)I ≻ 0`
-  (semidefiniteness is checked by exact elimination, with an exact rational
-  upper bound on `‖a‖`).
+  (the check uses rigorous lower bounds and falls back to exact elimination,
+  with an exact rational upper bound on `‖a‖`).
 - `lorentz_homogeneous_diagonal(a, p)`: `a` has length at least 2 and
   `min(a[1:end-1]) + a[end] ≥ 0`.
 - `lorentz_nonhomogeneous_quadratic(A, b, c, p)`: `A` meets the quadratic
@@ -326,13 +326,6 @@ are:
 `lorentz_least_squares` is a sum of squares, so its `Positive` sign does not
 depend on the curvature certificate: it stays `Positive` even when the data
 check fails and the curvature is `GUnknownCurvature`.
-
-For example, with `@variables p[1:3] A[1:3, 1:3]` and `M = Lorentz(2)`,
-`analyze(lorentz_homogeneous_quadratic([1 0 0; 0 1 0; 0 0 -1], p), M)` is
-`GConvex` (`σ = -λ_min(Ā)` is admitted), while both
-`analyze(lorentz_homogeneous_quadratic(A, p), M)` (symbolic data) and
-`analyze(lorentz_homogeneous_diagonal([1, 1, -3], p), M)` (constant data
-failing `min(a[1:end-1]) + a[end] ≥ 0`) are `GUnknownCurvature`.
 
 ## Manifold variable and fixed parameters
 

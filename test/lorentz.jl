@@ -1,6 +1,7 @@
 using Manifolds, Symbolics, SymbolicAnalysis, LinearAlgebra
 using Test
 using Random: MersenneTwister
+using SparseArrays: sparse
 using Symbolics: unwrap
 using SymbolicAnalysis: propagate_sign, propagate_curvature, propagate_gcurvature
 
@@ -281,4 +282,37 @@ end
     setprecision(BigFloat, 128) do
         @test analyze(ex, M).gcurvature == SymbolicAnalysis.GConvex
     end
+end
+
+@testset "Sparse Lorentz quadratic data" begin
+    @variables p[1:3]
+    M = Lorentz(2)
+    for (response, expected) in (
+            (sparse([0.0, 0.0, -1.0]), SymbolicAnalysis.GConvex),
+            (sparse([0.0, 0.0, 1.0]), SymbolicAnalysis.GUnknownCurvature),
+        )
+        ex = lorentz_least_squares(Matrix(1.0I(3)), response, p)
+        @test analyze(ex, M).gcurvature == expected
+    end
+    for (time, expected) in (
+            (-1.0, SymbolicAnalysis.GConvex),
+            (prevfloat(-1.0), SymbolicAnalysis.GUnknownCurvature),
+        )
+        A = sparse(Diagonal([1.0, 1.0, time]))
+        @test analyze(lorentz_homogeneous_quadratic(A, p), M).gcurvature == expected
+    end
+end
+
+@testset "Dense Lorentz quadratic certificates" begin
+    d = 80
+    @variables p[1:(d + 1)]
+    M = Lorentz(d)
+    X = randn(MersenneTwister(204), 4d, d + 1)
+    block = [X[:, 1:d] zeros(4d); zeros(1, d) 1.0]
+    @test analyze(lorentz_least_squares(block, zeros(4d + 1), p), M).gcurvature ==
+        SymbolicAnalysis.GConvex
+    @test analyze(lorentz_least_squares(X, zeros(4d), p), M).gcurvature ==
+        SymbolicAnalysis.GConvex
+    quad = SymbolicAnalysis.lorentz_nonhomogeneous_quadratic(block' * block, zeros(d + 1), 0.0, p)
+    @test analyze(quad, M).gcurvature == SymbolicAnalysis.GConvex
 end
