@@ -29,9 +29,9 @@ struct NodeAnalysis
     gcurvature::Union{GCurvature, Nothing}
 end
 
-mutable struct FoldCtx
+struct FoldCtx{M <: Union{AbstractManifold, Nothing}}
     memo::IdDict{Any, NodeAnalysis}
-    M::Union{AbstractManifold, Nothing}
+    M::M
 end
 
 # Task-local key for the active fold. Must not be a process-global `Ref`: with
@@ -40,7 +40,7 @@ end
 const FOLD_TLS_KEY = :SymbolicAnalysis_fold_ctx
 
 @inline function current_fold_ctx()
-    return get(task_local_storage(), FOLD_TLS_KEY, nothing)
+    return get(task_local_storage(), FOLD_TLS_KEY, nothing)::Union{Nothing, FoldCtx}
 end
 
 @inline function fold_lookup(ex)

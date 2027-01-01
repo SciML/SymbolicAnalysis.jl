@@ -257,10 +257,18 @@ linear map, which may have either sign, so the affine case is `AnyMono`.
 | log_quad_form              | AnySign  | GConvex            | GIncreasing  |
 | inv                        | Positive | GConvex            | GDecreasing  |
 | eigsummax                  | Positive | GConvex            | GIncreasing  |
-| schatten_norm              | Positive | GConvex            | GIncreasing  |
+| schatten_norm (integer p ≥ 0) | Positive | GConvex         | GIncreasing  |
 | sum_log_eigmax             | AnySign  | GConvex            | GIncreasing  |
 | affine_map                 | Positive | GConvex            | GIncreasing  |
 | hadamard_product           | Positive | GConvex            | GIncreasing  |
+
+`schatten_norm(X, 0)` counts nonzero eigenvalues and is the constant `n` on
+`SPD(n)`. The default order is `2`. For `schatten_norm(log(X), p)`, the
+geodesic convexity certificate requires a literal integer `p ≥ 1` because
+eigenvalues of `log(X)` can vanish.
+
+For `sum_log_eigmax(f, X, k)`, the geodesic convexity certificate requires
+`identity` or a callback with a registered convex, nondecreasing rule on the real line.
 
 These signs and curvatures hold at a point of the manifold, so they apply only when
 the atom's matrix argument provably is one: the variable `X` itself, or `X` passed
@@ -281,7 +289,7 @@ receiving the certificates in the table.
 | Atom                          | Condition                                     | Sign     | Geodesic Curvature | Monotonicity |
 |:----------------------------- |:--------------------------------------------- |:-------- |:------------------ |:------------ |
 | lorentz_distance              |                                               | Positive | GConvex            | GAnyMono     |
-| lorentz_log_barrier           |                                               | AnySign  | GConvex            | GIncreasing  |
+| lorentz_log_barrier           |                                               | AnySign  | GUnknownCurvature  | GAnyMono     |
 | lorentz_homogeneous_quadratic | `A` constant, quadratic condition below       | AnySign  | GConvex            | GAnyMono     |
 | lorentz_homogeneous_quadratic | otherwise                                     | AnySign  | GUnknownCurvature  | GAnyMono     |
 | lorentz_homogeneous_diagonal  | `a` constant, diagonal condition below        | AnySign  | GConvex            | GAnyMono     |

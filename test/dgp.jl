@@ -1,6 +1,6 @@
 using Manifolds, Symbolics, SymbolicAnalysis, LinearAlgebra
-using LinearAlgebra, PDMats
 using Symbolics: unwrap
+using SymbolicUtils: term
 using Test, Zygote, ForwardDiff
 using SymbolicAnalysis: propagate_sign, propagate_curvature, propagate_gcurvature
 
@@ -228,6 +228,81 @@ ex = SymbolicAnalysis.sum_log_eigmax(exp, X, 2) |> unwrap
 anres = analyze(ex, M)
 @test anres.gcurvature == SymbolicAnalysis.GConvex
 
+# Witnesses use commuting endpoints, whose geodesic midpoint is the entrywise
+# geometric mean, so every value is exact in BigFloat.
+@testset "SPD scalar multiples, sum_log_eigmax and constant factors" begin
+    @variables X2[1:2, 1:2] v[1:2] w[1:2]
+    M2 = SymmetricPositiveDefinite(2)
+    gmid(P, Q) = Diagonal(sqrt.(diag(P) .* diag(Q)))
+
+    for ex in (v + w, -1.0 * v, -1.0 * v + w)
+        @test analyze(ex, M2).gcurvature == SymbolicAnalysis.GLinear
+    end
+
+    # Σᵢ₌₁ᵏ f(log λᵢ) needs f convex and nondecreasing.
+    P = Diagonal(exp.(big.([1 // 10, -41 // 10])))
+    Q = Diagonal(exp.(big.([-41 // 10, 1 // 10])))
+    slem(f, A) = f(log(maximum(diag(A))))
+    for f in (abs, x -> x^2, -, log)
+        @test analyze(SymbolicAnalysis.sum_log_eigmax(f, X2, 1), M2).gcurvature ==
+            SymbolicAnalysis.GUnknownCurvature
+    end
+    for f in (abs, x -> x^2, -)
+        @test slem(f, gmid(P, Q)) > (slem(f, P) + slem(f, Q)) / 2
+    end
+    for f in (exp, expm1, identity)
+        @test analyze(SymbolicAnalysis.sum_log_eigmax(f, X2, 1), M2).gcurvature ==
+            SymbolicAnalysis.GConvex
+    end
+    @test analyze(SymbolicAnalysis.sum_log_eigmax(X2, 1), M2).gcurvature ==
+        SymbolicAnalysis.GConvex
+
+    # `X` is Loewner geodesically convex, so a negative multiple is concave and
+    # `-X + Φ(X)` has no certificate: `tr(-X + X ∘ I/2) = -tr(X)/2`.
+    H = [0.5 0.0; 0.0 0.5]
+    @test analyze(-1.0 * X2, M2).gcurvature == SymbolicAnalysis.GConcave
+    @test analyze(-(X2 + X2), M2).gcurvature == SymbolicAnalysis.GConcave
+    E = -1.0 * X2 + SymbolicAnalysis.hadamard_product(X2, H)
+    for ex in (E, tr(E), sum(E))
+        @test analyze(ex, M2).gcurvature == SymbolicAnalysis.GUnknownCurvature
+    end
+    fE(A) = -tr(A) + tr(H .* A)
+    P = Diagonal(exp.(big.([-1, 0])))
+    Q = Diagonal(exp.(big.([1, 0])))
+    @test fE(gmid(P, Q)) > (fE(P) + fE(Q)) / 2
+    # Subtraction of arrays is `broadcast(-, A, B)`, decreasing in `B`.
+    # `tr(inv(X)) - tr(X)` between `I` and `4I` gives -3 at `2I` against -3.75.
+    D = inv(X2) - X2
+    for ex in (D, tr(D), sum(D), tr(inv(X2) .- X2))
+        @test analyze(ex, M2).gcurvature == SymbolicAnalysis.GUnknownCurvature
+    end
+    fD(A) = tr(inv(A)) - tr(A)
+    @test fD(gmid(big(1) * I(2), big(4) * I(2))) > (fD(big(1) * I(2)) + fD(big(4) * I(2))) / 2
+    C2 = [1.0 0.2; 0.2 1.0]
+    for ex in (
+            tr(2.0 * X2), tr(X2), tr(inv(X2)), tr(X2 + X2), tr(X2 - C2), tr(inv(X2) .+ X2),
+        )
+        @test analyze(ex, M2).gcurvature == SymbolicAnalysis.GConvex
+    end
+
+    # Non-scalar constant factors do not commute with the point: `e₁ᵀ X⁻¹ e₂`
+    # is not the constant `e₁ᵀe₂ = 0` times `X⁻¹`. Between `I` and
+    # `[2 -1; -1 2]` the midpoint gives (1 - 1/√3)/2 against a chord of 1/6.
+    r = analyze([1, 0]' * inv(X2) * [0, 1], M2)
+    @test r.gcurvature == SymbolicAnalysis.GUnknownCurvature
+    @test (1 - 1 / sqrt(big(3))) / 2 > (0 + 1 // 3) / 2
+    Q = [2.0 -1.0; -1.0 2.0]
+    @test inv(Manifolds.shortest_geodesic(M2, Matrix(1.0I, 2, 2), Q, 0.5))[1, 2] ≈
+        (1 - 1 / sqrt(3)) / 2
+    for ex in (
+            tr(SymbolicAnalysis.conjugation(-1.0 * X2, [1.0 0; 0 1])),
+            tr([1.0 2; 0 1] * inv(X2) * [1.0 0; 3 1]), tr([1.0 2; 0 1] * X2 * [1.0 0; 3 1]),
+            tr(-1.0 * X2 * [2.0 0; 0 1]),
+        )
+        @test analyze(ex, M2).gcurvature == SymbolicAnalysis.GUnknownCurvature
+    end
+end
+
 B = rand(5, 5)
 B = B * B'
 Ys = [rand(5, 5) for i in 1:5]
@@ -369,6 +444,34 @@ end
     @test !SymbolicAnalysis.psd_const([Inf 0.0; 0.0 1.0])
     @test SymbolicAnalysis.psd_const([1 0; 0 0])
 
+    # Against the principal-minor criteria, over every symmetric 3×3 matrix with
+    # entries in -1:2 (definite, singular, indefinite and zero-pivot cases).
+    minor(A, i) = det(Rational{BigInt}.(A[i, i]))
+    mismatches = count(Iterators.product(ntuple(_ -> -1:2, 6)...)) do (a, b, c, d, e, f)
+        A = [a b c; b d e; c e f]
+        psd = all(>=(0), (minor(A, i) for i in ([1], [2], [3], [1, 2], [1, 3], [2, 3], 1:3)))
+        pd = all(>(0), (minor(A, 1:k) for k in 1:3))
+        SymbolicAnalysis.psd_const(A) != psd || SymbolicAnalysis.pd_constant(A) != pd
+    end
+    @test mismatches == 0
+
+    for T in (Float16, Float32, Float64, BigFloat, Rational{Int}, Int, BigInt)
+        @test SymbolicAnalysis.pd_constant(T[2 1; 1 2])
+        @test !SymbolicAnalysis.pd_constant(T[1 1; 1 1])
+        @test SymbolicAnalysis.psd_const(T[1 1; 1 1])
+        @test !SymbolicAnalysis.psd_const(T[1 2; 2 1])
+        @test !SymbolicAnalysis.psd_const(T[1 1; 0 1])
+        @test !SymbolicAnalysis.psd_const(T[1 0 0; 0 1 0])
+    end
+    @test SymbolicAnalysis.pd_constant(Bool[1 0; 0 1])
+    @test SymbolicAnalysis.pd_constant([1 // 3 1 // 7; 1 // 7 1 // 11])
+    @test SymbolicAnalysis.pd_constant([floatmax() 0.0; 0.0 nextfloat(0.0)])
+    @test !SymbolicAnalysis.psd_const([nextfloat(0.0) 1.0; 1.0 floatmax() / 2^60])
+    for x in (NaN, Inf, -Inf, 1 // 0)
+        @test !SymbolicAnalysis.psd_const([x 0; 0 1])
+        @test !SymbolicAnalysis.pd_constant([x 0; 0 1])
+    end
+
     # Curvature, like sign, needs each symbolic argument to be a point of `M`.
     @variables Y3[1:3, 1:3] p3[1:3]
     for (ex, M) in [
@@ -451,4 +554,40 @@ end
     result = analyze(tr(SymbolicAnalysis.conjugation(X2, B)), M2)
     @test result.sign == SymbolicAnalysis.Positive
     @test result.gcurvature == SymbolicAnalysis.GConvex
+end
+
+# For p = -1, A = diag(eᵘ, e⁻ᵘ) and B = diag(e⁻ᵘ, eᵘ) have geodesic midpoint
+# I, and the midpoint value 1/2 exceeds the chord 1/(2 cosh u).
+@testset "schatten_norm p-gate" begin
+    @variables Xs[1:2, 1:2]
+    Ms = SymmetricPositiveDefinite(2)
+    for Xarg in (Xs, log(Xs))
+        ex = term(SymbolicAnalysis.schatten_norm, unwrap(Xarg); type = Real)
+        @test analyze(ex, Ms).gcurvature == SymbolicAnalysis.GConvex
+    end
+    for p in (0, 1, 2, 3)
+        r = analyze(SymbolicAnalysis.schatten_norm(Xs, p), Ms)
+        @test r.gcurvature == SymbolicAnalysis.GConvex
+        @test r.sign == SymbolicAnalysis.Positive
+    end
+    for p in (-1, -2)
+        r = analyze(SymbolicAnalysis.schatten_norm(Xs, p), Ms)
+        @test r.gcurvature == SymbolicAnalysis.GUnknownCurvature
+        @test r.sign == SymbolicAnalysis.Positive
+    end
+    @test analyze(
+        unwrap(sum(SymbolicAnalysis.schatten_norm(log(Xs), 3))), Ms
+    ).gcurvature == SymbolicAnalysis.GConvex
+    for p in (0, -1)
+        @test analyze(
+            unwrap(sum(SymbolicAnalysis.schatten_norm(log(Xs), p))), Ms
+        ).gcurvature == SymbolicAnalysis.GUnknownCurvature
+    end
+    let u = 1.2,
+            A = Diagonal([exp(u), exp(-u)]),
+            B = Diagonal([exp(-u), exp(u)]),
+            f = P -> norm(eigvals(Symmetric(Matrix(P))), -1)
+        γ = Manifolds.shortest_geodesic(Ms, Matrix(A), Matrix(B), 0.5)
+        @test f(γ) > (f(A) + f(B)) / 2
+    end
 end

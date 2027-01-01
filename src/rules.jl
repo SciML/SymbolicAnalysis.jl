@@ -142,10 +142,6 @@ function semidefinite_domain()
     return CustomDomain{AbstractArray{<:Any, 2}}(isposdef) #not semi so needs to change
 end
 
-function negsemidefinite_domain()
-    return CustomDomain{AbstractArray{<:Any, 2}}(isposdef ∘ -) #not semi so needs to change
-end
-
 """
     definite_domain()
 
@@ -171,10 +167,6 @@ Concave::Curvature = 1
 """
 function definite_domain()
     return CustomDomain{AbstractArray{<:Any, 2}}(isposdef)
-end
-
-function negdefinite_domain()
-    return CustomDomain{AbstractArray{<:Any, 2}}(isposdef ∘ -)
 end
 
 function function_domain()
