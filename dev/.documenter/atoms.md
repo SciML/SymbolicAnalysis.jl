@@ -325,20 +325,37 @@ These signs and curvatures hold at a point of the manifold, so they apply only w
 
 ## DGCP Atoms (Lorentz Model) {#DGCP-Atoms-Lorentz-Model}
 
-| Atom                          | Sign     | Geodesic Curvature | Monotonicity |
-|:----------------------------- |:-------- |:------------------ |:------------ |
-| lorentz_distance              | Positive | GConvex            | GAnyMono     |
-| lorentz_log_barrier           | AnySign  | GUnknownCurvature  | GAnyMono     |
-| lorentz_homogeneous_quadratic | AnySign  | GConvex            | GAnyMono     |
-| lorentz_homogeneous_diagonal  | AnySign  | GConvex            | GAnyMono     |
-| lorentz_least_squares         | Positive | GConvex            | AnyMono      |
-| lorentz_transform             | -        | -                  | -            |
+| Atom                          | Condition                               | Sign     | Geodesic Curvature | Monotonicity |
+|:----------------------------- |:--------------------------------------- |:-------- |:------------------ |:------------ |
+| lorentz_distance              |                                         | Positive | GConvex            | GAnyMono     |
+| lorentz_log_barrier           |                                         | AnySign  | GUnknownCurvature  | GAnyMono     |
+| lorentz_homogeneous_quadratic | `A` constant, quadratic condition below | AnySign  | GConvex            | GAnyMono     |
+| lorentz_homogeneous_quadratic | otherwise                               | AnySign  | GUnknownCurvature  | GAnyMono     |
+| lorentz_homogeneous_diagonal  | `a` constant, diagonal condition below  | AnySign  | GConvex            | GAnyMono     |
+| lorentz_homogeneous_diagonal  | otherwise                               | AnySign  | GUnknownCurvature  | GAnyMono     |
+| lorentz_least_squares         | `X`, `y` constant, conditions below     | Positive | GConvex            | AnyMono      |
+| lorentz_least_squares         | otherwise                               | Positive | GUnknownCurvature  | AnyMono      |
+| lorentz_transform             | -                                       | -        | -                  | -            |
 
 
 Note: `lorentz_transform` does not have specific geodesic curvature properties by itself, but it preserves geodesic convexity when applied to geodesically convex functions.
 
+The three quadratic atoms above — and the internal `SymbolicAnalysis.lorentz_nonhomogeneous_quadratic(A, b, c, p)` — certify `GConvex` only when their constant data satisfy the atom's conditions. The coefficient arrays must contain integers, rationals, or finite floats, which are checked in exact arithmetic. The additive offset `c` may be any finite real constant. A free symbolic data argument, or constant data whose condition fails or cannot be established, gives `GUnknownCurvature`. Writing `S = (A + Aᵀ)/2` with `d + 1` rows, `Ā = S[1:d, 1:d]`, `a = S[1:d, d + 1]` and `σ = S[d + 1, d + 1]`, the conditions are:
+- `lorentz_homogeneous_quadratic(A, p)`: `A` is a square matrix of size at least 2 and either `a = 0` with `Ā + σI ⪰ 0`, or `Ā + (σ - 2‖a‖)I ≻ 0` (the check uses rigorous lower bounds and falls back to exact elimination, with an exact rational upper bound on `‖a‖`).
+    
+- `lorentz_homogeneous_diagonal(a, p)`: `a` has length at least 2 and `min(a[1:end-1]) + a[end] ≥ 0`.
+    
+- `lorentz_nonhomogeneous_quadratic(A, b, c, p)`: `A` meets the quadratic condition, `c` is a finite real constant, and `b` lies in the Lorentz cone: `b[end] ≥ 0` and `‖b[1:end-1]‖² ≤ b[end]²`.
+    
+- `lorentz_least_squares(X, y, p)`: `size(X, 1) == length(y)`, `A = XᵀX` meets the quadratic condition, and `b = -2Xᵀy` lies in the Lorentz cone.
+    
+
+`lorentz_least_squares` is a sum of squares, so its `Positive` sign does not depend on the curvature certificate: it stays `Positive` even when the data check fails and the curvature is `GUnknownCurvature`.
+
 ## Manifold variable and fixed parameters {#Manifold-variable-and-fixed-parameters}
 
 Geodesic curvature is reported with respect to the manifold variable: the symbolic arguments that are points of `M`, an `n×n` matrix on `SymmetricPositiveDefinite(n)` or a vector on `Lorentz`. Every other free symbol is a parameter held fixed. For example, with `@variables y[1:2] X[1:2, 1:2]`, `log_quad_form(y, X)` is `GConvex` on `SymmetricPositiveDefinite(2)` because $X \mapsto \log(y^\top X y)$ is geodesically convex for each fixed `y`. A parameter's known size must match its role (`y` needs length 2 here). Known argument ranks and dimensions are checked for `quad_form`, `log_quad_form`, `lorentz_homogeneous_quadratic`, `lorentz_homogeneous_diagonal`, `lorentz_nonhomogeneous_quadratic`, and `lorentz_least_squares`. For other atoms, including `sdivergence` and `conjugation`, callers must ensure compatible argument sizes; a certificate does not establish that the expression can be evaluated. An argument built from the point, such as `[sin(X[1, 1]), 0]`, is not a parameter.
+
+Being held fixed is not always enough: the Lorentz quadratic atoms above certify `GConvex` only for constant data meeting their conditions, so `lorentz_homogeneous_quadratic(A, p)` with a symbolic `A` is `GUnknownCurvature` even though `A` is a valid fixed parameter.
 
 This is not joint convexity in the point and the parameters. A certificate also does not transfer to the expression obtained by substituting something for a parameter; analyze that expression again.
