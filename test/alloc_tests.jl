@@ -9,6 +9,8 @@ using SymbolicAnalysis: getsign, hassign, getcurvature, hascurvature, getgcurvat
 using Symbolics
 using Test
 using AllocCheck
+using Manifolds: Lorentz, SymmetricPositiveDefinite
+using Random: MersenneTwister
 
 # Test that sign/curvature accessor functions don't allocate
 @testset "Allocation-free accessors" begin
@@ -90,4 +92,41 @@ end
     res = SymbolicAnalysis.analyze(ex)
     @test res.curvature == Convex
     @test (@allocated SymbolicAnalysis.analyze(ex)) < 8_000_000
+end
+
+@testset "Lorentz quadratic certification allocations" begin
+    d = 40
+    @variables p[1:(d + 1)]
+    X = randn(MersenneTwister(204), 4d, d + 1)
+    ex = SymbolicAnalysis.lorentz_least_squares(X, zeros(4d), p)
+    M = Lorentz(d)
+    analyze(ex, M)
+    @test (@allocated analyze(ex, M)) < 45_000_000
+
+    ex = SymbolicAnalysis.lorentz_homogeneous_quadratic(X' * X, p)
+    M = SymmetricPositiveDefinite(d)
+    analyze(ex, M)
+    @test (@allocated analyze(ex, M)) < 100_000
+end
+
+@testset "Dense Lorentz certification allocations" begin
+    for d in (80, 160)
+        @variables p[1:(d + 1)]
+        M = Lorentz(d)
+        X = randn(MersenneTwister(204), 4d, d + 1)
+        ex = lorentz_least_squares(X, zeros(4d), p)
+        @test analyze(ex, M).gcurvature == GConvex
+        @test (@allocated analyze(ex, M)) < (d == 80 ? 120_000_000 : 160_000_000)
+
+        if d == 80
+            block = [X[:, 1:d] zeros(4d); zeros(1, d) 1.0]
+            ex = lorentz_least_squares(block, zeros(4d + 1), p)
+            @test analyze(ex, M).gcurvature == GConvex
+            @test (@allocated analyze(ex, M)) < 50_000_000
+
+            ex = lorentz_homogeneous_quadratic(block' * block, p)
+            @test analyze(ex, M).gcurvature == GConvex
+            @test (@allocated analyze(ex, M)) < 50_000_000
+        end
+    end
 end

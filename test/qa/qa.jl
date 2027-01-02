@@ -37,3 +37,4 @@ run_qa(
 
 JET.@test_opt target_modules = (SA,) SA.fold_lookup(:x)
 JET.@test_opt target_modules = (SA,) SA.bareiss_semidefinite!(BigInt[2 1; 1 2], true)
+JET.@test_opt target_modules = (SA,) SA.lorentz_gram_posdef(BigInt[2 1; 1 2; 1 3])
